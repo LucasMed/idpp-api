@@ -5,7 +5,17 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    Header,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
 
@@ -19,6 +29,7 @@ from idpp.auth import (
 )
 from idpp.config import Settings
 from idpp.db import DbSession, build_engine, build_session_factory
+from idpp.documents import ingest_document
 from idpp.models import AuthSession, User
 from idpp.schemas import LoginInput, UserCreateInput, UserUpdateInput
 from idpp.security import (
@@ -28,6 +39,14 @@ from idpp.security import (
     hash_session_token,
     new_session_token,
     verify_password,
+)
+from idpp.storage import (
+    DocumentStorage,
+    DocumentTooLarge,
+    InvalidDocument,
+    LocalFilesystemDocumentStore,
+    StorageCollision,
+    UnsupportedDocumentType,
 )
 from idpp.users import (
     LastActiveAdministrator,
@@ -45,10 +64,14 @@ def create_app(
 ) -> FastAPI:
     app_settings = settings or Settings()
     app_engine = engine or build_engine(app_settings.database_url)
-    app = FastAPI(title="IDPP")
+    app = FastAPI(
+        title="IDPP",
+        max_body_size=app_settings.max_upload_bytes + 64 * 1024,
+    )
     app.state.settings = app_settings
     app.state.engine = app_engine
     app.state.session_factory = build_session_factory(app_engine)
+    app.state.document_storage = LocalFilesystemDocumentStore(app_settings.storage_root)
 
     @app.get("/healthz")
     def health() -> dict[str, str]:
@@ -139,6 +162,55 @@ def create_app(
     @app.get("/auth/me")
     def get_current_user(actor: CurrentActor) -> dict[str, object]:
         return _public_user(actor)
+
+    @app.post("/documents", status_code=status.HTTP_201_CREATED)
+    def upload_document(
+        request: Request,
+        file: Annotated[UploadFile, File()],
+        actor: CurrentActor,
+        _csrf: Annotated[None, Depends(require_csrf)],
+        db: DbSession,
+    ) -> dict[str, object]:
+        storage: DocumentStorage = request.app.state.document_storage
+        try:
+            document, run = ingest_document(
+                db,
+                storage=storage,
+                upload=file,
+                actor=actor,
+                max_upload_bytes=request.app.state.settings.max_upload_bytes,
+            )
+        except DocumentTooLarge as error:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail="Document exceeds the configured per-document size limit.",
+            ) from error
+        except UnsupportedDocumentType as error:
+            raise HTTPException(
+                status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                detail=str(error),
+            ) from error
+        except InvalidDocument as error:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=str(error),
+            ) from error
+        except StorageCollision as error:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="A storage identifier collision occurred.",
+            ) from error
+
+        return {
+            "id": str(document.id),
+            "processing_run_id": str(run.id),
+            "run_number": run.run_number,
+            "status": run.status.value,
+            "original_filename": document.original_filename,
+            "byte_size": document.byte_size,
+            "mime_type": document.mime_type,
+            "sha256": document.sha256,
+        }
 
     @app.post("/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
     def logout(

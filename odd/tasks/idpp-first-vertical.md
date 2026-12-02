@@ -48,11 +48,30 @@ User requirements:
 > "PDFs escaneados: detectar que no existe texto útil y ejecutar OCR."
 > "Imágenes: ejecutar OCR."
 > "Documentos ilegibles o con extracción insuficiente: marcarlos para revisión humana, sin completar información mediante suposiciones."
+> "Los originales deben almacenarse fuera del directorio público de la aplicación."
+> "Calcular SHA-256 sobre los bytes exactos recibidos."
+> "Persistir en PostgreSQL la referencia al objeto, nombre original, tamaño, MIME type y hash."
+> "Utilizar identificadores internos únicos para los archivos, sin confiar en nombres o rutas proporcionados por el usuario."
+> "Validar tamaño, extensión y contenido real del archivo."
+> "Evitar sobrescrituras accidentales."
+> "Mantener la posibilidad de incorporar almacenamiento S3-compatible en el futuro sin acoplar el dominio al filesystem local."
+> "No incorporar MinIO, S3 ni infraestructura adicional en esta etapa."
+> "Apruebo un tamaño máximo de 25 MiB por documento para T2, configurable mediante variables de entorno y con ese valor como predeterminado."
+> "Verificar el límite durante la recepción del archivo, evitando cargar archivos arbitrariamente grandes en memoria."
+> "Rechazar excesos con HTTP 413."
+> "No confiar exclusivamente en el MIME type declarado por el cliente."
+> "Garantizar que los errores durante la ingesta no dejen archivos parciales o registros inconsistentes."
 
 Acceptance:
 - Native-text PDFs use direct text extraction without invoking OCR.
 - Scanned PDFs and supported images use Tesseract 5.5.5.
 - Missing or unusable text is not fabricated and produces a reviewable state.
+- Uploads are streamed and bounded to 25 MiB by default; oversize requests return HTTP 413.
+- Detected content type and allowed extension must agree; client-declared MIME alone is not authoritative.
+- Storage keys are server-generated and cannot be influenced by the supplied filename.
+- Files are private, never served as static public assets, and are not overwritten.
+- PostgreSQL metadata and the SHA-256 digest are verified against the exact stored bytes.
+- Failed ingestion leaves no partial file or inconsistent document record.
 
 ### S4 — Invoice fields and structured extraction
 User requirements:
@@ -129,14 +148,14 @@ Acceptance:
 
 ## Tasks
 - T0 — Initialize Git-backed Python/PostgreSQL project configuration, local database service, and ODD tracking; linked S1-S8; route: inline (project setup); status: completed; commit: `393727b`.
-- T1 — Local accounts, revocable sessions, CSRF, RBAC, authenticated audit actors, and administrator safeguards; linked S2/S6; route: inline (sequential security slice; no parallel writer trigger); status: in progress; commit: pending.
-- T2 — Document intake, storage, original-byte hash, and processing-run foundation; linked S1/S3/S6/S7; route: inline (sequential); status: pending; commit: pending.
+- T1 — Local accounts, revocable sessions, CSRF, RBAC, authenticated audit actors, and administrator safeguards; linked S2/S6; route: inline (sequential security slice; no parallel writer trigger); status: completed; commit: `63d68aa`.
+- T2 — Document intake, bounded private filesystem storage, original-byte hash, metadata, and processing-run foundation; linked S1/S3/S6/S7; route: inline (sequential); status: in progress; commit: pending.
 - T3 — Native PDF text extraction and Tesseract 5.5.5 OCR routing with page/region evidence; linked S3/S4/S7; route: inline (sequential); status: pending; commit: pending.
 - T4 — Ollama/Qwen3.5:4b provider boundary and Pydantic structured extraction constrained to source evidence; linked S4/S8; route: inline (sequential); status: pending; commit: pending.
 - T5 — Deterministic field/amount validation, review states, versioned corrections, audit events, canonical hashes, and verification; linked S5/S6/S7; route: inline (sequential); status: pending; commit: pending.
 - T6 — Minimal browser workflow for upload, processing status, and field review/correction; bounded evaluation dataset and end-to-end checks; linked S1/S2/S5/S8; route: inline (sequential); status: pending; commit: pending.
 
-Initial authored-change forecast: approximately 900 lines across the vertical flow; planning estimate only, not a cap or reason to omit necessary tests. T1 currently measures 2,067 authored lines including its tests and migration; T2-T6 remain unestimated.
+Initial authored-change forecast: approximately 900 lines across the vertical flow; planning estimate only, not a cap or reason to omit necessary tests. T1 measured 2,067 authored changes including tests and migration (2,064 additions, 3 deletions); T2-T6 remain unestimated.
 
 ## Log
 - L1 — User request, verbatim:
@@ -159,5 +178,25 @@ Initial authored-change forecast: approximately 900 lines across the vertical fl
   > Si durante la implementación aparece una decisión arquitectónica o de producto de impacto, detenete y consultame."
 - L2 — Repository initialized on `main`; feature branch `feature/idpp-first-vertical` created. No source files or dependencies exist yet.
 - L3 — T0 completed in `393727b`. PostgreSQL became healthy through Compose; a temporary Python 3.12 test environment was prepared. The first pytest RED was the expected missing `idpp.app` module before implementation.
-- L4 — T1 implementation currently passes 22 PostgreSQL-backed tests; Ruff check/format and Alembic upgrade/check pass. An independent verifier marked S2 met and T3-T8 pending, and reported malformed Argon2 hashes plus non-ASCII CSRF/NUL username inputs as advisories; those input cases are now handled and regression-tested. T1 commit remains pending.
+- L4 — T1 implementation passed 22 PostgreSQL-backed tests; Ruff check/format and Alembic upgrade/check passed. An independent verifier marked S2 met and T3-T8 pending, and reported malformed Argon2 hashes plus non-ASCII CSRF/NUL username inputs as advisories; those input cases were corrected and covered by tests.
 - L5 — User selected “Cadena sobre rama de funcionalidad” (“Las PRs posteriores se basarían en la anterior; mantiene diffs enfocados y deja una rama integradora para el cierre.”). This sets `feature-branch-chain`; it does not authorize publishing or opening a PR.
+- L6 — T1 completed in `63d68aa`. `gentle-ai review mode status` returned `off (decided by global)`, so no RDD review was started. This closes only the auth/RBAC increment; T2-T6 remain pending.
+- L7 — User request, verbatim:
+  > "Apruebo utilizar almacenamiento local para T2, sin incorporar MinIO por ahora.
+  >
+  > Condiciones:
+  >
+  > - Los originales deben almacenarse fuera del directorio público de la aplicación.
+  > - Calcular SHA-256 sobre los bytes exactos recibidos.
+  > - Persistir en PostgreSQL la referencia al objeto, nombre original, tamaño, MIME type y hash.
+  > - Utilizar identificadores internos únicos para los archivos, sin confiar en nombres o rutas proporcionados por el usuario.
+  > - Validar tamaño, extensión y contenido real del archivo.
+  > - Evitar sobrescrituras accidentales.
+  > - Mantener la posibilidad de incorporar almacenamiento S3-compatible en el futuro sin acoplar el dominio al filesystem local.
+  >
+  > No incorporar MinIO, S3 ni infraestructura adicional en esta etapa.
+  >
+  > Podés avanzar con T2 incrementalmente, incluyendo pruebas de integridad, manejo de errores y persistencia.
+  >
+  > Mantené el alcance y los criterios de aceptación separados. No consideres T2 terminado hasta verificar el comportamiento real contra PostgreSQL y el almacenamiento local."
+- L8 — User approved the proposed 25 MiB configurable maximum: "si me parece bien".

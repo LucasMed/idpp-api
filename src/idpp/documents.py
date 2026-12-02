@@ -1,0 +1,82 @@
+from __future__ import annotations
+
+from uuid import uuid4
+
+from fastapi import UploadFile
+from sqlalchemy.orm import Session
+
+from idpp.audit import append_audit_event
+from idpp.auth import AuthenticatedActor
+from idpp.db import register_rollback_cleanup
+from idpp.models import Document, ProcessingRun, ProcessingRunKind, ProcessingRunStatus
+from idpp.storage import DocumentStorage
+
+
+def ingest_document(
+    session: Session,
+    *,
+    storage: DocumentStorage,
+    upload: UploadFile,
+    actor: AuthenticatedActor,
+    max_upload_bytes: int,
+) -> tuple[Document, ProcessingRun]:
+    document_id = uuid4()
+    stored = storage.put(
+        document_id=document_id,
+        original_filename=upload.filename,
+        source=upload.file,
+        max_bytes=max_upload_bytes,
+    )
+    register_rollback_cleanup(
+        session,
+        lambda: storage.delete(stored.storage_key),
+    )
+
+    document = Document(
+        id=document_id,
+        storage_key=stored.storage_key,
+        original_filename=upload.filename or "",
+        byte_size=stored.byte_size,
+        mime_type=stored.mime_type,
+        sha256=stored.sha256,
+        uploaded_by_user_id=actor.user_id,
+    )
+    session.add(document)
+    session.flush()
+
+    run = ProcessingRun(
+        document_id=document.id,
+        run_number=1,
+        kind=ProcessingRunKind.AUTOMATED,
+        status=ProcessingRunStatus.RECEIVED,
+        source_document_sha256=document.sha256,
+    )
+    session.add(run)
+    session.flush()
+
+    append_audit_event(
+        session,
+        actor=actor,
+        event_type="document_received",
+        target_type="document",
+        target_id=document.id,
+        details={
+            "sha256": document.sha256,
+            "byte_size": document.byte_size,
+            "mime_type": document.mime_type,
+            "processing_run_id": str(run.id),
+        },
+    )
+    append_audit_event(
+        session,
+        actor=actor,
+        event_type="processing_run_created",
+        target_type="processing_run",
+        target_id=run.id,
+        details={
+            "document_id": str(document.id),
+            "run_number": run.run_number,
+            "status": run.status.value,
+        },
+    )
+    return document, run

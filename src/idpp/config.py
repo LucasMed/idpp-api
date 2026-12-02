@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, SecretStr
@@ -15,6 +16,8 @@ class Settings(BaseSettings):
 
     database_url: str
     csrf_secret: SecretStr = Field(min_length=32)
+    storage_root: Path = Path("data/private-documents")
+    max_upload_bytes: int = Field(default=25 * 1024 * 1024, gt=0)
     session_cookie_name: str = "idpp_session"
     login_nonce_cookie_name: str = "idpp_login_nonce"
     session_ttl_seconds: int = Field(default=28_800, ge=300, le=86_400)
