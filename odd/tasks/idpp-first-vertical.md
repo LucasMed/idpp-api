@@ -1,6 +1,6 @@
 # IDPP First Vertical Invoice Flow
 Objective: Deliver a locally runnable internal invoice-processing flow with traceable, reviewable results.
-Branch: `feature/idpp-first-vertical` | Delivery strategy: `ask-on-risk` | Tests: `pytest` | Static checks: `ruff`
+Branch: `feature/idpp-first-vertical` | Delivery strategy: `ask-on-risk` | Chain strategy: `feature-branch-chain` | Tests: `pytest` | Static checks: `ruff`
 
 ## Specs
 
@@ -128,7 +128,7 @@ Acceptance:
 - Deferred capabilities above remain out of scope.
 
 ## Tasks
-- T0 — Initialize Git-backed Python/PostgreSQL project configuration, local database service, and ODD tracking; linked S1-S8; route: inline (project setup); status: in progress; commit: pending.
+- T0 — Initialize Git-backed Python/PostgreSQL project configuration, local database service, and ODD tracking; linked S1-S8; route: inline (project setup); status: completed; commit: `393727b`.
 - T1 — Local accounts, revocable sessions, CSRF, RBAC, authenticated audit actors, and administrator safeguards; linked S2/S6; route: inline (sequential security slice; no parallel writer trigger); status: in progress; commit: pending.
 - T2 — Document intake, storage, original-byte hash, and processing-run foundation; linked S1/S3/S6/S7; route: inline (sequential); status: pending; commit: pending.
 - T3 — Native PDF text extraction and Tesseract 5.5.5 OCR routing with page/region evidence; linked S3/S4/S7; route: inline (sequential); status: pending; commit: pending.
@@ -136,7 +136,7 @@ Acceptance:
 - T5 — Deterministic field/amount validation, review states, versioned corrections, audit events, canonical hashes, and verification; linked S5/S6/S7; route: inline (sequential); status: pending; commit: pending.
 - T6 — Minimal browser workflow for upload, processing status, and field review/correction; bounded evaluation dataset and end-to-end checks; linked S1/S2/S5/S8; route: inline (sequential); status: pending; commit: pending.
 
-Initial authored-change forecast: approximately 900 lines across the vertical flow; planning estimate only, not a cap or reason to omit necessary tests.
+Initial authored-change forecast: approximately 900 lines across the vertical flow; planning estimate only, not a cap or reason to omit necessary tests. T1 currently measures 2,067 authored lines including its tests and migration; T2-T6 remain unestimated.
 
 ## Log
 - L1 — User request, verbatim:
@@ -158,3 +158,6 @@ Initial authored-change forecast: approximately 900 lines across the vertical fl
   >
   > Si durante la implementación aparece una decisión arquitectónica o de producto de impacto, detenete y consultame."
 - L2 — Repository initialized on `main`; feature branch `feature/idpp-first-vertical` created. No source files or dependencies exist yet.
+- L3 — T0 completed in `393727b`. PostgreSQL became healthy through Compose; a temporary Python 3.12 test environment was prepared. The first pytest RED was the expected missing `idpp.app` module before implementation.
+- L4 — T1 implementation currently passes 22 PostgreSQL-backed tests; Ruff check/format and Alembic upgrade/check pass. An independent verifier marked S2 met and T3-T8 pending, and reported malformed Argon2 hashes plus non-ASCII CSRF/NUL username inputs as advisories; those input cases are now handled and regression-tested. T1 commit remains pending.
+- L5 — User selected “Cadena sobre rama de funcionalidad” (“Las PRs posteriores se basarían en la anterior; mantiene diffs enfocados y deja una rama integradora para el cierre.”). This sets `feature-branch-chain`; it does not authorize publishing or opening a PR.
