@@ -1,2 +1,192 @@
-# idpp-api
-Internal platform for invoice document intake, storage, and auditable processing workflows.
+# IDPP API
+
+IDPP is an internal accounts-payable platform for receiving invoice documents, managing user access, and building an auditable processing workflow.
+
+> **Current status:** The first vertical delivers local accounts, role-based access, and private document intake. OCR, invoice-field extraction, human review, and a browser UI are planned but are not implemented yet.
+
+## What is implemented
+
+- Local administrator and reviewer accounts with Argon2id password hashing.
+- Revocable, server-side sessions using secure cookies and CSRF protection.
+- Administrator-only user management, including protection against disabling or demoting the last active administrator.
+- PDF, JPEG, and PNG invoice intake with a configurable size limit, content-signature checks, SHA-256 metadata, and private local filesystem storage.
+- PostgreSQL records for users, sessions, audit events, documents, and processing runs.
+- Alembic schema migrations and Docker Compose development/test database configurations.
+
+An upload currently creates a document record and a processing run in the `received` state. The API does not yet extract text, run OCR, generate invoice fields, or provide document listing/download endpoints.
+
+## Technology
+
+- Python 3.12
+- FastAPI and Pydantic
+- SQLAlchemy and PostgreSQL 17
+- Alembic
+- Argon2id (`argon2-cffi`)
+- Docker Compose for local PostgreSQL services
+
+## Quick start
+
+### Prerequisites
+
+- Python 3.12
+- Docker with the Compose plugin
+
+### 1. Configure the environment
+
+Create a local environment file from the example:
+
+```sh
+cp .env.example .env
+```
+
+Edit `.env` before starting the database:
+
+- Set `IDPP_DB_PASSWORD`.
+- Set the same password in the credentials portion of `IDPP_DATABASE_URL`.
+- Set `IDPP_CSRF_SECRET` to a secret of at least 32 characters.
+
+`.env` is ignored by Git. Do not commit real credentials or secrets.
+
+### 2. Install the project
+
+```sh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -e '.[dev]'
+```
+
+### 3. Start PostgreSQL and apply migrations
+
+The development database listens on `127.0.0.1:55432` by default and stores data in a persistent Docker volume.
+
+```sh
+docker compose up -d --wait db
+.venv/bin/alembic upgrade head
+```
+
+### 4. Create the first administrator and run the API
+
+The bootstrap command prompts for a username and password. It only creates an administrator when one is not already active.
+
+```sh
+.venv/bin/python -m idpp.bootstrap_admin
+.venv/bin/uvicorn idpp.app:create_app --factory --reload
+```
+
+The API's health endpoint is `GET /healthz`.
+
+## Configuration
+
+Application settings use the `IDPP_` environment-variable prefix and are loaded from `.env`.
+
+| Variable | Required | Default | Purpose |
+|---|---:|---|---|
+| `IDPP_DATABASE_URL` | Yes | — | SQLAlchemy PostgreSQL connection URL. |
+| `IDPP_CSRF_SECRET` | Yes | — | Secret used to sign CSRF tokens; at least 32 characters. |
+| `IDPP_STORAGE_ROOT` | No | `data/private-documents` | Root directory for private uploaded files. |
+| `IDPP_MAX_UPLOAD_BYTES` | No | `26214400` (25 MiB) | Maximum size of one uploaded document. Must be positive. |
+| `IDPP_SESSION_TTL_SECONDS` | No | `28800` | Session lifetime in seconds; accepted range is 300–86400. |
+| `IDPP_COOKIE_SAMESITE` | No | `lax` | Session-cookie policy: `lax` or `strict`. |
+| `IDPP_SESSION_COOKIE_NAME` | No | `idpp_session` | Name of the authenticated session cookie. |
+| `IDPP_LOGIN_NONCE_COOKIE_NAME` | No | `idpp_login_nonce` | Name of the pre-login CSRF nonce cookie. |
+| `IDPP_DB_PASSWORD` | Compose | — | Password required by the development PostgreSQL service. |
+| `IDPP_DB_PORT` | Compose | `55432` | Host port for the development database. |
+| `IDPP_TEST_DB_PORT` | Test Compose | `55433` | Host port for the disposable test database. |
+| `TEST_DATABASE_URL` | Tests | — | Connection URL for the disposable PostgreSQL test database. |
+
+See `.env.example` for the local-development variables. The test database has a separate Compose file and does not use the development database's persistent volume.
+
+## API
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| `GET` | `/healthz` | Public | Health check. |
+| `GET` | `/auth/login-csrf` | Public | Issues the pre-login CSRF token and nonce cookie. |
+| `POST` | `/auth/login` | Public + pre-login CSRF | Authenticates a user and creates a session. |
+| `GET` | `/auth/csrf` | Authenticated | Returns the CSRF token for the current session. |
+| `GET` | `/auth/me` | Authenticated | Returns the current user's public account details. |
+| `POST` | `/auth/logout` | Authenticated + CSRF | Revokes the current session. |
+| `POST` | `/documents` | Authenticated + CSRF | Uploads a document and creates its initial processing run. |
+| `GET` | `/admin/users` | Administrator | Lists user accounts. |
+| `POST` | `/admin/users` | Administrator | Creates a user account. |
+| `PATCH` | `/admin/users/{id}` | Administrator | Updates a user's account, role, or active status. |
+
+All state-changing authenticated operations derive the actor from the validated server-side session. The client cannot choose the audit actor.
+
+## Authentication and authorization
+
+- Passwords are hashed with Argon2id; raw passwords are not stored.
+- Session tokens are random, stored in the database as hashes, expire according to `IDPP_SESSION_TTL_SECONDS`, and can be revoked.
+- Session cookies are `Secure` and `HttpOnly`; the session cookie's `SameSite` policy is configurable.
+- Mutating authenticated requests require a valid `X-CSRF-Token`.
+- Administrators manage accounts. Reviewers cannot manage users or roles.
+- Disabling an account revokes its active sessions. The last active administrator cannot be disabled or demoted.
+- Audit events distinguish authenticated human actors from system actions such as initial administrator bootstrap.
+
+## Document intake and storage
+
+- Accepted extensions are `.pdf`, `.jpg`, `.jpeg`, and `.png`.
+- The detected file signature must match the extension; the client-declared MIME type is not trusted.
+- Uploads are bounded by `IDPP_MAX_UPLOAD_BYTES` and oversized requests return HTTP `413`.
+- Files receive server-generated UUID-based storage keys; uploaded filenames are metadata, not storage paths.
+- Files are stored outside public application assets under `IDPP_STORAGE_ROOT`. Directories are created with owner-only permissions, and storage symlinks are rejected.
+- The original-byte SHA-256 digest, detected MIME type, size, filename, uploader, and storage reference are recorded.
+- A failed database write triggers cleanup of the newly stored file.
+
+Current file validation checks signatures and extensions; it does not fully parse documents. OCR, text extraction, and invoice-data extraction are not yet part of the upload workflow.
+
+## Database and migrations
+
+The current schema covers:
+
+- `users` and `auth_sessions`
+- `audit_events`
+- `documents`
+- `processing_runs`
+
+Schema changes are managed with Alembic. Apply migrations with:
+
+```sh
+.venv/bin/alembic upgrade head
+```
+
+## Tests and checks
+
+The test suite requires PostgreSQL. **Only use a disposable test database:** the test fixtures run migrations and clear all tables in the database named by `TEST_DATABASE_URL`. Never point this variable at a development or production database.
+
+Start the isolated PostgreSQL 17 test database. It binds to localhost and has no persistent volume:
+
+```sh
+docker compose -f compose.test.yaml up -d --wait
+```
+
+If you override `IDPP_TEST_DB_PORT`, use the same port in `TEST_DATABASE_URL` below.
+
+Run the tests:
+
+```sh
+TEST_DATABASE_URL=postgresql+psycopg://idpp_test:idpp-test-only@127.0.0.1:55433/idpp_test \
+  .venv/bin/python -m pytest
+```
+
+Remove the test database container and discard its data:
+
+```sh
+docker compose -f compose.test.yaml down
+```
+
+Static checks:
+
+```sh
+.venv/bin/ruff check .
+.venv/bin/ruff format --check .
+```
+
+## Scope and roadmap
+
+The current MVP targets one internal accounts-payable team. Multi-organization support, OIDC/SSO, cloud object storage, and immutable storage are not included.
+
+Planned work includes native PDF text extraction and OCR, evidence-backed structured invoice-field extraction, deterministic validation, human review and corrections, and a minimal browser workflow. Completing the upload flow does not establish production accuracy; evaluation against a bounded dataset is still required.
+
+## License
+
+See [LICENSE](LICENSE) for license terms.
