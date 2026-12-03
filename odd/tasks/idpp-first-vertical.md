@@ -1,0 +1,203 @@
+# IDPP First Vertical Invoice Flow
+Objective: Deliver a locally runnable internal invoice-processing flow with traceable, reviewable results.
+Branch: `feature/idpp-first-vertical` | Delivery strategy: `ask-on-risk` | Chain strategy: `feature-branch-chain` | Tests: `pytest` | Static checks: `ruff`
+
+## Specs
+
+### S1 — Initial product scope
+User requirements:
+> "Para el MVP vamos a tomar como usuario inicial a un equipo interno de cuentas por pagar."
+> "El flujo principal será: carga de factura, procesamiento automático, extracción de información, validación y revisión humana de los casos que lo requieran."
+> "Queremos mantener abierta la posibilidad de evolucionar hacia una plataforma multi-organización para clientes externos, pero no incorporaremos esa complejidad en el MVP."
+
+Acceptance:
+- One internal accounts-payable workflow can process a single uploaded invoice end to end.
+- No multi-organization behavior is added.
+
+### S2 — Local authentication, sessions, and roles
+User requirements:
+> "Cada usuario tendrá un identificador interno único y una cuenta propia."
+> "Las contraseñas deberán almacenarse utilizando un algoritmo seguro de hashing, preferentemente Argon2id."
+> "El backend será responsable de autenticar al usuario y establecer su identidad durante cada operación."
+> "El actor_id de los eventos de auditoría y las correcciones deberá derivarse de la identidad autenticada en el servidor. Nunca debe aceptarse como identidad confiable un valor arbitrario enviado por el cliente."
+> "Diferenciar actores humanos y actores del sistema para registrar correctamente las operaciones automáticas."
+> "Mantener una distinción básica entre administradores y revisores."
+> "Apruebo utilizar sesiones revocables del lado del servidor mediante cookies HttpOnly, Secure y SameSite."
+> "La sesión debe validarse en el servidor en cada solicitud autenticada."
+> "La cookie no debe ser accesible desde JavaScript."
+> "Debe existir revocación de sesiones al cerrar sesión y deshabilitar una cuenta."
+> "Las operaciones que modifican información deben contar con protección CSRF adecuada."
+> "La identidad del actor debe derivarse exclusivamente de la sesión validada."
+> "No incorporar JWT para la autenticación del navegador ni OIDC/SSO en el MVP."
+> "admin: puede gestionar cuentas y realizar todas las operaciones sobre facturas."
+> "reviewer: puede cargar, procesar, consultar, corregir y revisar facturas, pero no gestionar cuentas ni roles."
+> "Aplicar denegación por defecto."
+> "Evitar que se pueda deshabilitar o degradar accidentalmente la última cuenta administradora activa."
+
+Acceptance:
+- Protected requests derive the actor and role from a valid server-side session.
+- CSRF-protected mutations reject missing or invalid tokens.
+- Reviewer access to account/role management is denied server-side.
+- Disabling a session or account revokes subsequent authenticated access.
+- The last active administrator cannot be disabled or demoted.
+
+### S3 — Document intake and text routing
+User requirements:
+> "El MVP debe aceptar tanto PDFs con texto nativo como facturas escaneadas e imágenes (JPG/JPEG/PNG)."
+> "PDFs con texto nativo: extraer directamente el texto, evitando OCR."
+> "PDFs escaneados: detectar que no existe texto útil y ejecutar OCR."
+> "Imágenes: ejecutar OCR."
+> "Documentos ilegibles o con extracción insuficiente: marcarlos para revisión humana, sin completar información mediante suposiciones."
+> "Los originales deben almacenarse fuera del directorio público de la aplicación."
+> "Calcular SHA-256 sobre los bytes exactos recibidos."
+> "Persistir en PostgreSQL la referencia al objeto, nombre original, tamaño, MIME type y hash."
+> "Utilizar identificadores internos únicos para los archivos, sin confiar en nombres o rutas proporcionados por el usuario."
+> "Validar tamaño, extensión y contenido real del archivo."
+> "Evitar sobrescrituras accidentales."
+> "Mantener la posibilidad de incorporar almacenamiento S3-compatible en el futuro sin acoplar el dominio al filesystem local."
+> "No incorporar MinIO, S3 ni infraestructura adicional en esta etapa."
+> "Apruebo un tamaño máximo de 25 MiB por documento para T2, configurable mediante variables de entorno y con ese valor como predeterminado."
+> "Verificar el límite durante la recepción del archivo, evitando cargar archivos arbitrariamente grandes en memoria."
+> "Rechazar excesos con HTTP 413."
+> "No confiar exclusivamente en el MIME type declarado por el cliente."
+> "Garantizar que los errores durante la ingesta no dejen archivos parciales o registros inconsistentes."
+
+Acceptance:
+- Native-text PDFs use direct text extraction without invoking OCR.
+- Scanned PDFs and supported images use Tesseract 5.5.5.
+- Missing or unusable text is not fabricated and produces a reviewable state.
+- Uploads are streamed and bounded to 25 MiB by default; oversize requests return HTTP 413.
+- Detected content type and allowed extension must agree; client-declared MIME alone is not authoritative.
+- Storage keys are server-generated and cannot be influenced by the supplied filename.
+- Files are private, never served as static public assets, and are not overwritten.
+- PostgreSQL metadata and the SHA-256 digest are verified against the exact stored bytes.
+- Failed ingestion leaves no partial file or inconsistent document record.
+
+### S4 — Invoice fields and structured extraction
+User requirements:
+> "El alcance incluirá identificación del emisor y comprobante, fechas, clasificación fiscal (clases A, B, C, E y T), variantes y leyendas relevantes, moneda, importes e impuestos discriminados cuando estén disponibles."
+> "Para el MVP alcanza con extraer datos de cabecera y totales. Dejaremos las partidas individuales fuera del alcance inicial."
+> "Mantener el proveedor LLM desacoplado de la lógica de dominio."
+> "Utilizar salidas estructuradas y validación de esquema mediante Pydantic."
+> "qwen3.5:4b mediante Ollama"
+> "El LLM propone valores; las validaciones deterministas controlan su aceptación."
+> "Cada campo debe conservar evidencia verificable. El modelo no puede inventar páginas, coordenadas ni fragmentos de origen."
+
+Acceptance:
+- Structured output is schema-validated before persistence.
+- Every proposed field must resolve to source evidence produced by native text extraction or OCR.
+- Model output cannot create page numbers, coordinates, or source text.
+- No line-item extraction or fiscal decision-making is added.
+
+### S5 — Per-field outcomes, validation, and human review
+User requirements:
+> "Diferenciar los estados `accepted`, `needs_review` y `not_found`."
+> "Los campos ausentes, ambiguos o inválidos deben poder derivarse a revisión humana."
+> "Los importes deben pasar validaciones deterministas de formato y coherencia antes de aceptarse."
+> "La confianza del OCR debe conservarse como metadato, pero nunca utilizarse como único criterio de aceptación."
+
+Acceptance:
+- Each field has one of the three named states.
+- A field is accepted only after deterministic validation and evidence checks.
+- Invalid, ambiguous, or absent fields remain reviewable and are never silently guessed.
+- Monetary values use decimal-safe representations and deterministic format/coherence checks.
+
+### S6 — Relational persistence, versioning, and audit
+User requirements:
+> "`documents`: documentos originales y metadatos de integridad."
+> "`processing_runs`: ejecuciones independientes y versionadas del pipeline."
+> "`extracted_fields`: resultados individuales por campo."
+> "`validation_results`: resultados de validaciones."
+> "`audit_events`: historial de acciones y modificaciones relevantes."
+> "Cada reprocesamiento genera una nueva ejecución, sin sobrescribir resultados anteriores."
+> "Las correcciones humanas preservan el valor originalmente extraído."
+> "Debe poder identificarse quién realizó una corrección y cuándo."
+> "Las correcciones y eventos de auditoría dentro de una misma transacción."
+
+Acceptance:
+- Reprocessing and human corrections create a new linked result version.
+- Prior extracted fields and validations remain unchanged.
+- Human corrections preserve the extracted original and record authenticated actor, time, action, and version references atomically.
+
+### S7 — Integrity and provenance
+User requirements:
+> "SHA-256 para documentos originales y snapshots."
+> "Canonicalización determinista y versionada para los resultados estructurados."
+> "Importes serializados como cadenas decimales, evitando problemas de precisión de punto flotante."
+> "Evidencia: mantener referencias al documento original y a los fragmentos utilizados para justificar los campos extraídos."
+> "Verificación reproducible de hashes."
+> "La garantía inicial será detección verificable de alteraciones e historial de trazabilidad, no inmutabilidad ni protección frente a administradores con acceso directo a la base de datos."
+> "No incorporar blockchain, firmas digitales ni almacenamiento inmutable en esta etapa."
+
+Acceptance:
+- Original bytes, extraction snapshots, validation snapshots, and run metadata have versioned SHA-256 digests.
+- Verification recomputes digests from canonical data and detects mismatches.
+- Product claims describe tamper detection, not immutability or protection against privileged database access.
+
+### S8 — Evaluation and non-goals
+User requirements:
+> "Evaluar exactitud por campo, validez estructural, latencia y consumo de recursos utilizando nuestro dataset."
+> "No considerar el modelo validado para producción por el solo hecho de completar el flujo."
+> "No incorporar todavía OIDC, SSO ni un sistema complejo de autorización."
+> "No incorporar blockchain, firmas digitales ni almacenamiento inmutable en esta etapa."
+
+Acceptance:
+- A bounded dataset measures per-field accuracy, schema validity, latency, and resource use for both text and OCR routes.
+- Reports state the tested dataset and limitations; no production-accuracy claim is inferred from a passing flow.
+- Deferred capabilities above remain out of scope.
+
+## Tasks
+- T0 — Initialize Git-backed Python/PostgreSQL project configuration, local database service, and ODD tracking; linked S1-S8; route: inline (project setup); status: completed; commit: `393727b`.
+- T1 — Local accounts, revocable sessions, CSRF, RBAC, authenticated audit actors, and administrator safeguards; linked S2/S6; route: inline (sequential security slice; no parallel writer trigger); status: completed; commit: `63d68aa`.
+- T2 — Document intake, bounded private filesystem storage, original-byte hash, metadata, and processing-run foundation; linked S1/S3/S6/S7; route: inline (sequential); status: completed; commits: `a803ee7`, `c2f2dae`.
+- T3 — Native PDF text extraction and Tesseract 5.5.5 OCR routing with page/region evidence; linked S3/S4/S7; route: inline (sequential); status: pending; commit: pending.
+- T4 — Ollama/Qwen3.5:4b provider boundary and Pydantic structured extraction constrained to source evidence; linked S4/S8; route: inline (sequential); status: pending; commit: pending.
+- T5 — Deterministic field/amount validation, review states, versioned corrections, audit events, canonical hashes, and verification; linked S5/S6/S7; route: inline (sequential); status: pending; commit: pending.
+- T6 — Minimal browser workflow for upload, processing status, and field review/correction; bounded evaluation dataset and end-to-end checks; linked S1/S2/S5/S8; route: inline (sequential); status: pending; commit: pending.
+
+Initial authored-change forecast: approximately 900 lines across the vertical flow; planning estimate only, not a cap or reason to omit necessary tests. T1 measured 2,067 authored changes including tests and migration (2,064 additions, 3 deletions); T2-T6 remain unestimated.
+
+## Log
+- L1 — User request, verbatim:
+  > "Apruebo utilizar qwen3.5:4b mediante Ollama para el primer incremento, sujeto a evaluación y con posibilidad de reemplazarlo si los resultados no cumplen los criterios definidos.
+  >
+  > Condiciones:
+  >
+  > - Mantener el proveedor LLM desacoplado de la lógica de dominio.
+  > - Utilizar salidas estructuradas y validación de esquema mediante Pydantic.
+  > - El LLM propone valores; las validaciones deterministas controlan su aceptación.
+  > - Cada campo debe conservar evidencia verificable. El modelo no puede inventar páginas, coordenadas ni fragmentos de origen.
+  > - Los resultados sin evidencia suficiente, ambiguos o inválidos deben derivarse a revisión humana.
+  > - Evaluar exactitud por campo, validez estructural, latencia y consumo de recursos utilizando nuestro dataset.
+  > - No considerar el modelo validado para producción por el solo hecho de completar el flujo.
+  >
+  > Podés avanzar con la preparación del repositorio Git y la implementación incremental del primer flujo vertical.
+  >
+  > Mantené el alcance y los criterios de aceptación separados. Seguí ODD: evitá documentación por rutina, no agregues complejidad anticipada y verificá cada incremento con pruebas reales.
+  >
+  > Si durante la implementación aparece una decisión arquitectónica o de producto de impacto, detenete y consultame."
+- L2 — Repository initialized on `main`; feature branch `feature/idpp-first-vertical` created. No source files or dependencies exist yet.
+- L3 — T0 completed in `393727b`. PostgreSQL became healthy through Compose; a temporary Python 3.12 test environment was prepared. The first pytest RED was the expected missing `idpp.app` module before implementation.
+- L4 — T1 implementation passed 22 PostgreSQL-backed tests; Ruff check/format and Alembic upgrade/check passed. An independent verifier marked S2 met and T3-T8 pending, and reported malformed Argon2 hashes plus non-ASCII CSRF/NUL username inputs as advisories; those input cases were corrected and covered by tests.
+- L5 — User selected “Cadena sobre rama de funcionalidad” (“Las PRs posteriores se basarían en la anterior; mantiene diffs enfocados y deja una rama integradora para el cierre.”). This sets `feature-branch-chain`; it does not authorize publishing or opening a PR.
+- L6 — T1 completed in `63d68aa`. `gentle-ai review mode status` returned `off (decided by global)`, so no RDD review was started. This closes only the auth/RBAC increment; T2-T6 remain pending.
+- L7 — User request, verbatim:
+  > "Apruebo utilizar almacenamiento local para T2, sin incorporar MinIO por ahora.
+  >
+  > Condiciones:
+  >
+  > - Los originales deben almacenarse fuera del directorio público de la aplicación.
+  > - Calcular SHA-256 sobre los bytes exactos recibidos.
+  > - Persistir en PostgreSQL la referencia al objeto, nombre original, tamaño, MIME type y hash.
+  > - Utilizar identificadores internos únicos para los archivos, sin confiar en nombres o rutas proporcionados por el usuario.
+  > - Validar tamaño, extensión y contenido real del archivo.
+  > - Evitar sobrescrituras accidentales.
+  > - Mantener la posibilidad de incorporar almacenamiento S3-compatible en el futuro sin acoplar el dominio al filesystem local.
+  >
+  > No incorporar MinIO, S3 ni infraestructura adicional en esta etapa.
+  >
+  > Podés avanzar con T2 incrementalmente, incluyendo pruebas de integridad, manejo de errores y persistencia.
+  >
+  > Mantené el alcance y los criterios de aceptación separados. No consideres T2 terminado hasta verificar el comportamiento real contra PostgreSQL y el almacenamiento local."
+- L8 — User approved the proposed 25 MiB configurable maximum: "si me parece bien".
+- L9 — T2 verification completed against PostgreSQL and local filesystem: full suite 31 passed; Ruff check and format check passed; Alembic upgrade and check passed. Independent verification found no T2 blockers. The `/documents` body limit returns 413 above the configured cap without imposing that cap on unrelated routes (`/auth/login` retains its 422 validation response). Known scoped limitations: T2 uses signature sniffing rather than full PDF/image decoding (T3); abrupt process termination can leave an orphaned object. Completed in commits `a803ee7` and `c2f2dae`.

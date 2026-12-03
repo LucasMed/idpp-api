@@ -1,0 +1,17 @@
+name: idpp-test
+
+services:
+  # Test-only PostgreSQL. No volume: removing the container discards the database.
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: idpp_test
+      POSTGRES_USER: idpp_test
+      POSTGRES_PASSWORD: idpp-test-only
+    ports:
+      - "127.0.0.1:${IDPP_TEST_DB_PORT:-55433}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U idpp_test -d idpp_test"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
