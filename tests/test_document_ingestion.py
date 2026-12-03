@@ -259,9 +259,18 @@ def test_per_document_and_request_body_limits_return_413(engine, tmp_path: Path)
         content=b"x" * (32 + 64 * 1024 + 1),
         headers={"Content-Type": "multipart/form-data; boundary=invalid"},
     )
+    oversized_login_payload = (
+        b'{"username":"size-reviewer","password":"' + b"x" * (32 + 64 * 1024 + 1) + b'"}'
+    )
+    non_upload_response = client.post(
+        "/auth/login",
+        content=oversized_login_payload,
+        headers={"Content-Type": "application/json"},
+    )
 
     assert file_response.status_code == 413
     assert body_response.status_code == 413
+    assert non_upload_response.status_code == 422
     assert document_storage_rows(engine) == []
     assert not [path for path in storage_root.rglob("*") if path.is_file()]
     client.close()

@@ -64,10 +64,7 @@ def create_app(
 ) -> FastAPI:
     app_settings = settings or Settings()
     app_engine = engine or build_engine(app_settings.database_url)
-    app = FastAPI(
-        title="IDPP",
-        max_body_size=app_settings.max_upload_bytes + 64 * 1024,
-    )
+    app = FastAPI(title="IDPP")
     app.state.settings = app_settings
     app.state.engine = app_engine
     app.state.session_factory = build_session_factory(app_engine)
@@ -163,7 +160,11 @@ def create_app(
     def get_current_user(actor: CurrentActor) -> dict[str, object]:
         return _public_user(actor)
 
-    @app.post("/documents", status_code=status.HTTP_201_CREATED)
+    @app.post(
+        "/documents",
+        status_code=status.HTTP_201_CREATED,
+        max_body_size=app_settings.max_upload_bytes + 64 * 1024,
+    )
     def upload_document(
         request: Request,
         file: Annotated[UploadFile, File()],
