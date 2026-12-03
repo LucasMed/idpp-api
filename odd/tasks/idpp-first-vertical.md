@@ -149,7 +149,7 @@ Acceptance:
 ## Tasks
 - T0 — Initialize Git-backed Python/PostgreSQL project configuration, local database service, and ODD tracking; linked S1-S8; route: inline (project setup); status: completed; commit: `393727b`.
 - T1 — Local accounts, revocable sessions, CSRF, RBAC, authenticated audit actors, and administrator safeguards; linked S2/S6; route: inline (sequential security slice; no parallel writer trigger); status: completed; commit: `63d68aa`.
-- T2 — Document intake, bounded private filesystem storage, original-byte hash, metadata, and processing-run foundation; linked S1/S3/S6/S7; route: inline (sequential); status: in progress; commit: pending.
+- T2 — Document intake, bounded private filesystem storage, original-byte hash, metadata, and processing-run foundation; linked S1/S3/S6/S7; route: inline (sequential); status: completed; commits: `a803ee7`, `c2f2dae`.
 - T3 — Native PDF text extraction and Tesseract 5.5.5 OCR routing with page/region evidence; linked S3/S4/S7; route: inline (sequential); status: pending; commit: pending.
 - T4 — Ollama/Qwen3.5:4b provider boundary and Pydantic structured extraction constrained to source evidence; linked S4/S8; route: inline (sequential); status: pending; commit: pending.
 - T5 — Deterministic field/amount validation, review states, versioned corrections, audit events, canonical hashes, and verification; linked S5/S6/S7; route: inline (sequential); status: pending; commit: pending.
@@ -200,3 +200,4 @@ Initial authored-change forecast: approximately 900 lines across the vertical fl
   >
   > Mantené el alcance y los criterios de aceptación separados. No consideres T2 terminado hasta verificar el comportamiento real contra PostgreSQL y el almacenamiento local."
 - L8 — User approved the proposed 25 MiB configurable maximum: "si me parece bien".
+- L9 — T2 verification completed against PostgreSQL and local filesystem: full suite 31 passed; Ruff check and format check passed; Alembic upgrade and check passed. Independent verification found no T2 blockers. The `/documents` body limit returns 413 above the configured cap without imposing that cap on unrelated routes (`/auth/login` retains its 422 validation response). Known scoped limitations: T2 uses signature sniffing rather than full PDF/image decoding (T3); abrupt process termination can leave an orphaned object. Completed in commits `a803ee7` and `c2f2dae`.
