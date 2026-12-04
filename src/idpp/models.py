@@ -11,7 +11,9 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     Enum,
+    Float,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
@@ -21,7 +23,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PostgreSQLUUID
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from idpp.db import Base
 
@@ -234,3 +236,103 @@ class ProcessingRun(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+    extracted_pages: Mapped[list[ExtractedPage]] = relationship(
+        back_populates="processing_run",
+    )
+
+
+class ExtractedPage(Base):
+    __tablename__ = "extracted_pages"
+    __table_args__ = (
+        UniqueConstraint(
+            "processing_run_id",
+            "page_number",
+            name="uq_extracted_pages_run_page",
+        ),
+        UniqueConstraint(
+            "id",
+            "processing_run_id",
+            name="uq_extracted_pages_id_run",
+        ),
+        CheckConstraint("page_number > 0", name="ck_extracted_pages_positive_page"),
+        CheckConstraint(
+            "method IN ('pdf_text', 'ocr')",
+            name="ck_extracted_pages_method",
+        ),
+        Index(
+            "ix_extracted_pages_run_page",
+            "processing_run_id",
+            "page_number",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(PostgreSQLUUID(as_uuid=True), primary_key=True, default=uuid4)
+    processing_run_id: Mapped[UUID] = mapped_column(
+        PostgreSQLUUID(as_uuid=True),
+        ForeignKey("processing_runs.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    page_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    method: Mapped[str] = mapped_column(String(32), nullable=False)
+    engine: Mapped[str] = mapped_column(String(80), nullable=False)
+    engine_version: Mapped[str] = mapped_column(String(120), nullable=False)
+    processing_run: Mapped[ProcessingRun] = relationship(back_populates="extracted_pages")
+
+
+class EvidenceFragment(Base):
+    __tablename__ = "evidence_fragments"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["extracted_page_id", "processing_run_id"],
+            ["extracted_pages.id", "extracted_pages.processing_run_id"],
+            ondelete="RESTRICT",
+            name="fk_evidence_fragments_page_run",
+        ),
+        UniqueConstraint(
+            "processing_run_id",
+            "extracted_page_id",
+            "fragment_index",
+            name="uq_evidence_fragments_page_index",
+        ),
+        CheckConstraint("fragment_index >= 0", name="ck_evidence_fragments_nonnegative_index"),
+        CheckConstraint(
+            "method IN ('pdf_text', 'ocr')",
+            name="ck_evidence_fragments_method",
+        ),
+        CheckConstraint(
+            "(bbox_left IS NULL AND bbox_top IS NULL AND bbox_width IS NULL "
+            "AND bbox_height IS NULL) OR "
+            "(bbox_left IS NOT NULL AND bbox_top IS NOT NULL AND bbox_width IS NOT NULL "
+            "AND bbox_height IS NOT NULL AND bbox_left >= 0 AND bbox_top >= 0 "
+            "AND bbox_width > 0 AND bbox_height > 0 "
+            "AND bbox_left + bbox_width <= 1 AND bbox_top + bbox_height <= 1)",
+            name="ck_evidence_fragments_normalized_coordinates",
+        ),
+        CheckConstraint(
+            "confidence IS NULL OR (confidence >= 0 AND confidence <= 1)",
+            name="ck_evidence_fragments_confidence_range",
+        ),
+        Index(
+            "ix_evidence_fragments_run_page",
+            "processing_run_id",
+            "extracted_page_id",
+            "fragment_index",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(PostgreSQLUUID(as_uuid=True), primary_key=True, default=uuid4)
+    processing_run_id: Mapped[UUID] = mapped_column(
+        PostgreSQLUUID(as_uuid=True),
+        ForeignKey("processing_runs.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    extracted_page_id: Mapped[UUID] = mapped_column(PostgreSQLUUID(as_uuid=True), nullable=False)
+    fragment_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    source_text: Mapped[str] = mapped_column(Text, nullable=False)
+    method: Mapped[str] = mapped_column(String(32), nullable=False)
+    left: Mapped[float | None] = mapped_column("bbox_left", Float)
+    top: Mapped[float | None] = mapped_column("bbox_top", Float)
+    width: Mapped[float | None] = mapped_column("bbox_width", Float)
+    height: Mapped[float | None] = mapped_column("bbox_height", Float)
+    confidence: Mapped[float | None] = mapped_column(Float)
