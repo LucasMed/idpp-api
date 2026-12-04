@@ -90,12 +90,17 @@ User requirements:
 > "qwen3.5:4b mediante Ollama"
 > "El LLM propone valores; las validaciones deterministas controlan su aceptación."
 > "Cada campo debe conservar evidencia verificable. El modelo no puede inventar páginas, coordenadas ni fragmentos de origen."
+> "Una vez cerrada esa verificación, T4 debería concentrarse en la clasificación y extracción estructurada de campos con el LLM, utilizando la evidencia persistida por T3."
+> "El riesgo que identificaste —el nuevo formato persistido de páginas y evidencias— merece atención: T4 debe consumir ese contrato, no duplicar la extracción ni acoplarse a detalles internos de Tesseract o pypdf."
+> "El PDF mixto con una página OCR vacía sí merece atención en T4: hay que determinar cómo consumir resultados parciales sin confundir una página sin texto con una extracción completa y confiable."
 
 Acceptance:
 - Structured output is schema-validated before persistence.
 - Every proposed field must resolve to source evidence produced by native text extraction or OCR.
 - Model output cannot create page numbers, coordinates, or source text.
 - No line-item extraction or fiscal decision-making is added.
+- T4 consumes persisted per-run evidence without repeating PDF/OCR extraction or coupling to Tesseract or pypdf internals.
+- T4 distinguishes partial page evidence from a complete, reliable extraction and provides recoverable terminal outcomes.
 
 ### S5 — Per-field outcomes, validation, and human review
 User requirements:
@@ -168,7 +173,7 @@ Acceptance:
 - T1 — Local accounts, revocable sessions, CSRF, RBAC, authenticated audit actors, and administrator safeguards; linked S2/S6; route: inline (sequential security slice; no parallel writer trigger); status: completed; commit: `63d68aa`.
 - T2 — Document intake, bounded private filesystem storage, original-byte hash, metadata, and processing-run foundation; linked S1/S3/S6/S7; route: inline (sequential); status: completed; commits: `a803ee7`, `c2f2dae`.
 - T3 — Native PDF text extraction and Tesseract 5.5.5 OCR routing with page/region evidence; linked S3/S4/S6/S7; route: inline (sequential); status: completed; implementation commit: `60e7ca0`; follow-ups: `a87c624`, `6ff4d6b`.
-- T4 — Ollama/Qwen3.5:4b provider boundary and Pydantic structured extraction constrained to source evidence; linked S4/S8; route: inline (sequential); status: pending; commit: pending.
+- T4 — Ollama/Qwen3.5:4b provider boundary and Pydantic structured extraction constrained to persisted page evidence, including partial-page outcomes; linked S3/S4/S8; route: inline (sequential); status: pending; commit: pending.
 - T5 — Deterministic field/amount validation, review states, versioned corrections, audit events, canonical hashes, and verification; linked S5/S6/S7; route: inline (sequential); status: pending; commit: pending.
 - T6 — Minimal browser workflow for upload, processing status, and field review/correction; bounded evaluation dataset and end-to-end checks; linked S1/S2/S5/S8; route: inline (sequential); status: pending; commit: pending.
 
@@ -245,3 +250,41 @@ Initial authored-change forecast: approximately 900 lines across the vertical fl
 - L12 — T3 implementation and verification: installed pypdf 6.21.4, pypdfium2 5.15.2, Pillow 12.3.0, and Tesseract 5.5.5 with `spa` and `eng` in the local environment after user authorization. The full PostgreSQL-backed suite passed 44 tests before the final unreadable-image correction; the focused regression test passed after it. Ruff check/format and Alembic upgrade/check passed. Independent verification found one S3 blocker: a signature-valid corrupt image returned 503 and rolled back instead of becoming reviewable. The implementation now validates image bytes and persists an empty OCR page with `needs_review`; the new focused regression is green. Remaining non-blocking verifier advisories: mixed PDFs with a blank OCR page remain at document status `processing` when another page has usable text; an unrenderable scanned page is recorded as empty `pdf_text`; a pypdf parse error does not attempt PDFium/OCR fallback. No full-suite rerun was performed after the bounded correction. No commit yet.
 - L13 — T3 closed in work-unit commit `60e7ca0` (`feat(extraction): persist per-run invoice evidence`). The corrupt-image regression passed after the single bounded correction. The full suite was not rerun after that correction; no push or PR was performed.
 - L14 — User requested final regression closure without functional changes. The first full run at `a87c624` exposed three unit tests whose fake OCR byte strings were not decodable by the new image validator; production behavior was unaffected. Updated those test doubles to use a valid in-memory PNG and committed only that test fix as `6ff4d6b`. Final full PostgreSQL suite: 45 passed; Ruff check/format and disposable-PostgreSQL Alembic upgrade/check passed. Corrupt image → `needs_review`; OCR/Tesseract runtime errors → rollback with no persisted run or stored file; successful T3 extraction remains `processing` intentionally pending T4. Advisory treatment: (1) a mixed PDF with an empty OCR page remains processing while T4 is pending; T4 must settle incomplete evidence into a terminal outcome. (2) an unrenderable page is needs_review, but the page method/engine does not distinguish render failure; retain as a traceability limitation for a future scoped change. (3) pypdf parse errors produce needs_review without a PDFium fallback or persisted error reason; safe non-success behavior is acceptable as a documented T3 limitation unless a realistic recoverable PDF demonstrates a need to change it. No push or PR.
+- L15 — User verification and T4 direction, verbatim:
+  > "T3 está implementado y funcionalmente verificado en buena parte, pero todavía no lo consideraría completamente cerrado desde el punto de vista de regresión. La causa es concreta: las 44 pruebas pasaron antes del último arreglo y solo se ejecutó la regresión específica después.
+  >
+  > Mi recomendación es cerrar esa brecha de verificación antes de comenzar T4. No hace falta reabrir el diseño ni modificar el alcance de T3.
+  > Evaluación de los resultados
+  > Aspecto	Evaluación
+  > Extracción nativa PDF	Implementada
+  > OCR con Tesseract 5.5.5	Implementado
+  > Evidencia por página	Implementada
+  > Persistencia versionada	Implementada
+  > Verificación de hash	Implementada
+  > Imágenes corruptas	Corregidas; regresión específica aprobada
+  > Suite PostgreSQL completa	Pendiente de repetición
+  > Ruff y Alembic	Aprobados
+  >
+  > Los tres avisos pendientes
+  > No los trataría automáticamente como bloqueantes, pero sí definiría su tratamiento:
+  > 1. PDF mixto que permanece en processing: es el más importante. Un documento no debería quedar indefinidamente en ese estado. T4 necesita estados terminales y resultados recuperables.
+  > 2. Página no renderizada registrada como pdf_text vacío: conviene preservar la distinción entre extracción sin texto y fallo de renderizado. De lo contrario, se pierde información sobre qué ocurrió.
+  > 3. Error de lectura de pypdf sin fallback OCR: puede ser una limitación aceptable para este incremento si el error queda registrado y el documento pasa a revisión, sin aparentar un procesamiento exitoso.
+  > Próximo paso: cierre de T3
+  > Le pediría a OpenCode una verificación focalizada, sin introducir cambios funcionales adicionales:
+  > - Ejecutar nuevamente la suite PostgreSQL completa después de a87c624.
+  > - Confirmar Ruff y Alembic sobre el estado final.
+  > - Verificar que el arreglo de imágenes corruptas no haya afectado otros formatos.
+  > - Confirmar que no queden documentos en estados no terminales por errores de procesamiento.
+  > - Informar el resultado de cada uno de los tres avisos y si requiere corrección o puede quedar registrado como limitación.
+  > T4: siguiente incremento
+  > Una vez cerrada esa verificación, T4 debería concentrarse en la clasificación y extracción estructurada de campos con el LLM, utilizando la evidencia persistida por T3.
+  >
+  > El riesgo que identificaste —el nuevo formato persistido de páginas y evidencias— merece atención: T4 debe consumir ese contrato, no duplicar la extracción ni acoplarse a detalles internos de Tesseract o pypdf.
+  >
+  > Mi decisión: mantener los commits 60e7ca0 y a87c624, no hacer push ni abrir PR todavía y completar la verificación pendiente antes de avanzar. No modificaría la arquitectura por los avisos actuales."
+- L16 — User confirmed the T3 advisories remain documented and assigned the mixed-PDF partial-page policy to T4, verbatim:
+  > "Mantendría documentados estos dos puntos para no ampliar innecesariamente T3:
+  > - Fallo de renderizado: los metadatos no distinguen explícitamente ese fallo.
+  > - Error de pypdf: deriva a needs_review, pero no registra un motivo específico ni intenta fallback OCR.
+  > El PDF mixto con una página OCR vacía sí merece atención en T4: hay que determinar cómo consumir resultados parciales sin confundir una página sin texto con una extracción completa y confiable."
