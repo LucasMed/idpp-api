@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from idpp.audit import SystemActor, append_audit_event
 from idpp.auth import AuthenticatedActor
-from idpp.models import AuthSession, User, UserRole
+from idpp.models import USERNAME_UNIQUE_CONSTRAINT, AuthSession, User, UserRole
 from idpp.schemas import UserCreateInput, UserUpdateInput
 from idpp.security import hash_password
 
@@ -78,12 +78,7 @@ def create_user(
         is_active=True,
     )
     session.add(user)
-    try:
-        session.flush()
-    except IntegrityError as error:
-        if _is_username_conflict(error):
-            raise UsernameAlreadyExists from error
-        raise
+    _flush_with_username_conflict_translation(session)
 
     append_audit_event(
         session,
@@ -142,8 +137,12 @@ def update_user(
         if duplicate:
             raise UsernameAlreadyExists
 
-    new_role = data.role if "role" in data.model_fields_set else user.role
-    new_is_active = data.is_active if "is_active" in data.model_fields_set else user.is_active
+    new_role = data.role if "role" in data.model_fields_set and data.role is not None else user.role
+    new_is_active = (
+        data.is_active
+        if "is_active" in data.model_fields_set and data.is_active is not None
+        else user.is_active
+    )
 
     removes_active_admin = (
         user.role is UserRole.ADMIN
@@ -166,16 +165,9 @@ def update_user(
     user.username_normalized = username_normalized
     user.role = new_role
     user.is_active = new_is_active
-    try:
-        session.flush()
-    except IntegrityError as error:
-        if _is_username_conflict(error):
-            raise UsernameAlreadyExists from error
-        raise
+    _flush_with_username_conflict_translation(session)
 
     after = user_snapshot(user)
-    before_values = _snapshot_dict(before)
-    after_values = _snapshot_dict(after)
 
     if before.username != after.username:
         append_audit_event(
@@ -218,8 +210,6 @@ def update_user(
                 )
                 .values(revoked_at=datetime.now(UTC))
             )
-    if before_values == after_values:
-        return user
     return user
 
 
@@ -235,4 +225,13 @@ def _snapshot_dict(snapshot: UserSnapshot) -> dict[str, str | bool]:
 def _is_username_conflict(error: IntegrityError) -> bool:
     original = error.orig
     diagnostic = getattr(original, "diag", None)
-    return getattr(diagnostic, "constraint_name", None) == "uq_users_username_normalized"
+    return getattr(diagnostic, "constraint_name", None) == USERNAME_UNIQUE_CONSTRAINT
+
+
+def _flush_with_username_conflict_translation(session: Session) -> None:
+    try:
+        session.flush()
+    except IntegrityError as error:
+        if _is_username_conflict(error):
+            raise UsernameAlreadyExists from error
+        raise
