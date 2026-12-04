@@ -137,8 +137,12 @@ def update_user(
         if duplicate:
             raise UsernameAlreadyExists
 
-    new_role = data.role if "role" in data.model_fields_set else user.role
-    new_is_active = data.is_active if "is_active" in data.model_fields_set else user.is_active
+    new_role = data.role if "role" in data.model_fields_set and data.role is not None else user.role
+    new_is_active = (
+        data.is_active
+        if "is_active" in data.model_fields_set and data.is_active is not None
+        else user.is_active
+    )
 
     removes_active_admin = (
         user.role is UserRole.ADMIN
