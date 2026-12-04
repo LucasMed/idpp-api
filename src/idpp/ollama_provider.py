@@ -77,15 +77,18 @@ class OllamaInvoiceExtractor:
                             "Extract only invoice header and total fields explicitly supported "
                             "by the supplied evidence. Do not infer missing values, make fiscal "
                             "decisions, or extract line items. Cite only supplied reference IDs. "
-                            "Return values and tax labels as written in the invoice. Do not "
-                            "return page numbers, coordinates, or source text."
+                            "Return values and tax labels as written in the invoice. For "
+                            "invoice_type, return only one uppercase letter: A, B, C, E, or T. "
+                            "If none is explicitly printed, omit the field. Do not return page "
+                            "numbers, coordinates, or source text."
                         ),
                     },
                     {"role": "user", "content": context_json},
                 ],
                 "format": InvoiceExtractionResponse.model_json_schema(),
+                "think": False,
                 "stream": False,
-                "options": {"temperature": 0},
+                "options": {"temperature": 0, "num_predict": 2048},
             },
             ensure_ascii=False,
             separators=(",", ":"),

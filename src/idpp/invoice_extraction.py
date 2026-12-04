@@ -154,7 +154,10 @@ def extract_invoice(
     try:
         response = InvoiceExtractionResponse.model_validate(provider.extract(context))
     except (TypeError, ValidationError):
-        raise InvoiceExtractionError("The provider returned invalid structured output.") from None
+        raise InvoiceExtractionError(
+            "The provider returned invalid structured output.",
+            reason_code="invalid_provider_output",
+        ) from None
     available_references = {source.reference_id for source in context.sources}
     for proposal in [*response.fields, *response.taxes]:
         if not set(proposal.evidence_refs).issubset(available_references):

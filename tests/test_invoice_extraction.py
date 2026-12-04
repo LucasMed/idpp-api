@@ -120,6 +120,23 @@ def test_empty_provider_output_requires_review() -> None:
     assert result.reason_code == "no_invoice_candidates"
 
 
+def test_provider_returning_invalid_object_is_reported_as_invalid_output() -> None:
+    class InvalidExtractor:
+        provider_name = "invalid"
+        model_name = "invalid"
+
+        def extract(self, context: InvoiceEvidenceContext) -> object:
+            return {"fields": [{"field": "not_a_field"}]}
+
+    with pytest.raises(InvoiceExtractionError) as error:
+        extract_invoice(
+            ExtractionResult(pages=(_page(1, "Invoice from Acme"),)),
+            InvalidExtractor(),
+        )
+
+    assert error.value.reason_code == "invalid_provider_output"
+
+
 def test_punctuation_only_page_has_no_citable_evidence() -> None:
     provider = FakeInvoiceExtractor(_proposal())
     extracted = ExtractionResult(
@@ -192,6 +209,12 @@ def test_ollama_provider_uses_pydantic_schema_and_validates_model_json(monkeypat
     assert payload["model"] == "qwen3.5:4b"
     assert payload["stream"] is False
     assert payload["format"] == InvoiceExtractionResponse.model_json_schema()
+    assert payload["think"] is False
+    assert payload["options"] == {"temperature": 0, "num_predict": 2048}
+    assert (
+        "For invoice_type, return only one uppercase letter: A, B, C, E, or T. "
+        "If none is explicitly printed, omit the field."
+    ) in payload["messages"][0]["content"]
     user_context = json.loads(payload["messages"][1]["content"])
     assert user_context["sources"] == [
         {
