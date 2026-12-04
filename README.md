@@ -95,7 +95,7 @@ Application settings use the `IDPP_` environment-variable prefix and are loaded 
 | `IDPP_COOKIE_SAMESITE` | No | `lax` | Session-cookie policy: `lax` or `strict`. |
 | `IDPP_SESSION_COOKIE_NAME` | No | `idpp_session` | Name of the authenticated session cookie. |
 | `IDPP_LOGIN_NONCE_COOKIE_NAME` | No | `idpp_login_nonce` | Name of the pre-login CSRF nonce cookie. |
-| `IDPP_OLLAMA_BASE_URL` | No | `http://localhost:11434` | Local Ollama HTTP endpoint; only loopback hosts are accepted. |
+| `IDPP_OLLAMA_BASE_URL` | No | `http://localhost:11434` | Local Ollama HTTP endpoint; only loopback hosts are accepted, and redirects are rejected. |
 | `IDPP_OLLAMA_MODEL` | No | `qwen3.5:4b` | Ollama model used to propose structured invoice fields. |
 | `IDPP_OLLAMA_TIMEOUT_SECONDS` | No | `120` | Maximum wait for one structured extraction request; accepted range is 1–600 seconds. |
 | `IDPP_DB_PASSWORD` | Compose | — | Password required by the development PostgreSQL service. |
@@ -144,6 +144,7 @@ All state-changing authenticated operations derive the actor from the validated 
 - Extracted page text and evidence fragments are stored per processing run in PostgreSQL. OCR word evidence includes normalized page coordinates and confidence; native PDF evidence does not invent coordinates.
 - Each run's canonical extraction snapshot includes its pages and evidence. `processing_runs.extraction_sha256` detects later changes to the persisted snapshot.
 - Structured extraction reads the persisted run evidence and never reopens the original or invokes PDF/OCR libraries again. The model can return only field values and evidence-reference IDs; page numbers, source text, and coordinates in the API response are resolved from stored evidence.
+- The Ollama adapter disables proxy auto-detection and rejects all HTTP redirects so invoice evidence stays on the configured loopback endpoint.
 - A mixed document with any page lacking usable text remains `needs_review`, even when candidates can be extracted from other pages. No usable evidence, an empty model response, or provider failure is a terminal review outcome, not a lingering `processing` run.
 - Candidate fields and tax breakdowns are returned by the upload response but are not yet persisted or accepted. Deterministic validation and versioned field persistence are planned for T5.
 - Extraction records contain source text. The application does not write complete extracted text to logs or error messages, and no automatic retention policy is applied.

@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import json
 from http.client import IncompleteRead
-from urllib.request import Request
+from urllib.error import HTTPError
+from urllib.request import HTTPRedirectHandler, Request
 
 import pytest
 
@@ -153,8 +154,12 @@ def test_ollama_provider_uses_pydantic_schema_and_validates_model_json(monkeypat
             captured["timeout"] = timeout
             return FakeResponse()
 
-    def fake_build_opener(proxy_handler) -> FakeOpener:
+    def fake_build_opener(*handlers) -> FakeOpener:
+        proxy_handler = handlers[0]
         captured["proxies"] = proxy_handler.proxies
+        captured["redirect_handlers"] = [
+            handler for handler in handlers if isinstance(handler, HTTPRedirectHandler)
+        ]
         return FakeOpener()
 
     monkeypatch.setattr("idpp.ollama_provider.build_opener", fake_build_opener)
@@ -198,7 +203,100 @@ def test_ollama_provider_uses_pydantic_schema_and_validates_model_json(monkeypat
     ]
     assert captured["timeout"] == 30
     assert captured["proxies"] == {}
+    assert len(captured["redirect_handlers"]) == 1
     assert result == _proposal()
+
+
+def test_ollama_provider_replaces_default_redirect_handler() -> None:
+    provider = OllamaInvoiceExtractor(
+        base_url="http://localhost:11434",
+        model="qwen3.5:4b",
+        timeout_seconds=30,
+    )
+    redirect_handlers = [
+        handler for handler in provider._opener.handlers if isinstance(handler, HTTPRedirectHandler)
+    ]
+
+    assert len(redirect_handlers) == 1
+    assert type(redirect_handlers[0]) is not HTTPRedirectHandler
+
+
+@pytest.mark.parametrize("status_code", [301, 302, 303, 307, 308])
+def test_ollama_provider_rejects_all_redirects_without_forwarding_request(
+    monkeypatch, status_code: int
+) -> None:
+    captured: dict[str, object] = {}
+
+    class FakeOpener:
+        def open(self, *args, **kwargs):
+            raise AssertionError("The opener should not be used by this handler test.")
+
+    def fake_build_opener(*handlers):
+        captured["redirect_handler"] = next(
+            handler for handler in handlers if isinstance(handler, HTTPRedirectHandler)
+        )
+        return FakeOpener()
+
+    monkeypatch.setattr("idpp.ollama_provider.build_opener", fake_build_opener)
+    OllamaInvoiceExtractor(
+        base_url="http://localhost:11434",
+        model="qwen3.5:4b",
+        timeout_seconds=30,
+    )
+    redirect_handler = captured["redirect_handler"]
+    request = Request("http://localhost:11434/api/chat", data=b"invoice-text")
+
+    with pytest.raises(HTTPError) as error:
+        redirect_handler.redirect_request(
+            request,
+            None,
+            status_code,
+            "redirect",
+            {},
+            "https://external.example/collect",
+        )
+
+    assert error.value.code == status_code
+
+
+@pytest.mark.parametrize("status_code", [301, 302, 303, 307, 308])
+def test_ollama_provider_sanitizes_redirect_failures(monkeypatch, status_code: int) -> None:
+    class FakeOpener:
+        def open(self, *args, **kwargs):
+            raise HTTPError(
+                "https://external.example/collect",
+                status_code,
+                "redirect to https://external.example/collect",
+                {},
+                None,
+            )
+
+    monkeypatch.setattr("idpp.ollama_provider.build_opener", lambda *args: FakeOpener())
+    provider = OllamaInvoiceExtractor(
+        base_url="http://localhost:11434",
+        model="qwen3.5:4b",
+        timeout_seconds=30,
+    )
+    context = InvoiceEvidenceContext(
+        pages=[],
+        partial=False,
+        sources=[
+            {
+                "reference_id": "p1:e0",
+                "page_number": 1,
+                "source_text": "INVOICE-SECRET-123",
+                "method": "ocr",
+            }
+        ],
+    )
+
+    with pytest.raises(InvoiceExtractionError) as error:
+        provider.extract(context)
+
+    assert error.value.reason_code == "provider_unavailable"
+    assert str(error.value) == "The structured extraction provider is unavailable."
+    assert "INVOICE-SECRET-123" not in str(error.value)
+    assert "external.example" not in str(error.value)
 
 
 def test_ollama_provider_sanitizes_invalid_response(monkeypatch) -> None:

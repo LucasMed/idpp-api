@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import json
 from http.client import HTTPException
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from pydantic import ValidationError
 
@@ -13,6 +13,11 @@ from idpp.invoice_extraction import (
     InvoiceExtractionError,
     InvoiceExtractionResponse,
 )
+
+
+class _RejectRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise HTTPError(req.full_url, code, "Ollama redirects are disabled.", headers, fp)
 
 
 class OllamaInvoiceExtractor:
@@ -41,7 +46,7 @@ class OllamaInvoiceExtractor:
         self._model = model
         self._timeout_seconds = timeout_seconds
         self.model_name = model
-        self._opener = build_opener(ProxyHandler({}))
+        self._opener = build_opener(ProxyHandler({}), _RejectRedirectHandler())
 
     def extract(self, context: InvoiceEvidenceContext) -> InvoiceExtractionResponse:
         context_payload = {
