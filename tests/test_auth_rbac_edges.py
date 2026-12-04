@@ -22,7 +22,7 @@ from idpp.models import (
     User,
     UserRole,
 )
-from tests.conftest import create_test_user, csrf_headers, login
+from tests.conftest import EmptyInvoiceExtractor, create_test_user, csrf_headers, login
 
 PASSWORD = "correct horse battery staple"
 CSRF_SECRET = "test-only-csrf-secret-with-sufficient-length"
@@ -30,7 +30,14 @@ CSRF_SECRET = "test-only-csrf-secret-with-sufficient-length"
 
 def _client(engine) -> TestClient:
     settings = Settings(database_url="unused-by-injected-engine", csrf_secret=CSRF_SECRET)
-    return TestClient(create_app(settings=settings, engine=engine), base_url="https://testserver")
+    return TestClient(
+        create_app(
+            settings=settings,
+            engine=engine,
+            invoice_extractor=EmptyInvoiceExtractor(),
+        ),
+        base_url="https://testserver",
+    )
 
 
 def test_forged_and_expired_session_tokens_are_rejected(client: TestClient, engine) -> None:

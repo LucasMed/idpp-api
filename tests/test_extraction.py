@@ -226,6 +226,26 @@ def test_mixed_pdf_routes_only_pages_without_native_text_to_ocr() -> None:
     assert ocr.calls == [TEST_PNG]
 
 
+def test_mixed_pdf_with_empty_ocr_page_is_flagged_for_human_review() -> None:
+    renderer = FakePdfRenderer(RenderedImage(TEST_PNG, width=200, height=100), [])
+    ocr = FakeOCREngine(
+        OCRResult(text="", engine_version="5.5.5", image_width=200, image_height=100, words=()),
+        [],
+    )
+    extractor = DocumentExtractor(
+        pdf_text_extractor=FakePdfTextExtractor(["Factura nativa", ""]),
+        pdf_renderer=renderer,
+        ocr_engine=ocr,
+    )
+
+    result = extractor.extract("application/pdf", b"%PDF-test")
+
+    assert result.needs_review
+    assert result.pages[0].text == "Factura nativa"
+    assert result.pages[1].page_number == 2
+    assert result.pages[1].text == ""
+
+
 def test_unrenderable_scanned_pdf_page_is_retained_for_human_review() -> None:
     class FailedRenderer:
         def render_page(self, content: bytes, page_index: int) -> RenderedImage:

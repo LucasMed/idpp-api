@@ -13,8 +13,17 @@ from starlette.testclient import TestClient
 from idpp.app import create_app
 from idpp.config import Settings
 from idpp.db import Base
+from idpp.invoice_extraction import InvoiceEvidenceContext, InvoiceExtractionResponse
 from idpp.models import User, UserRole
 from idpp.security import hash_password
+
+
+class EmptyInvoiceExtractor:
+    provider_name = "test"
+    model_name = "test-model"
+
+    def extract(self, context: InvoiceEvidenceContext) -> InvoiceExtractionResponse:
+        return InvoiceExtractionResponse()
 
 
 @pytest.fixture(scope="session")
@@ -48,7 +57,11 @@ def client(engine: Engine) -> Iterator[TestClient]:
         database_url=os.environ["TEST_DATABASE_URL"],
         csrf_secret="test-only-csrf-secret-with-sufficient-length",
     )
-    app = create_app(settings=settings, engine=engine)
+    app = create_app(
+        settings=settings,
+        engine=engine,
+        invoice_extractor=EmptyInvoiceExtractor(),
+    )
     with TestClient(app, base_url="https://testserver") as test_client:
         yield test_client
 

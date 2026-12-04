@@ -9,7 +9,15 @@ from idpp.audit import append_audit_event
 from idpp.auth import AuthenticatedActor
 from idpp.db import register_rollback_cleanup
 from idpp.extraction import DocumentExtractor
-from idpp.extraction_store import persist_extraction
+from idpp.extraction_store import load_extraction, persist_extraction
+from idpp.invoice_extraction import (
+    ExtractionOutcome,
+    InvoiceExtractionError,
+    InvoiceExtractionResult,
+    InvoiceExtractor,
+    extract_invoice,
+    review_invoice_extraction,
+)
 from idpp.models import Document, ProcessingRun, ProcessingRunKind, ProcessingRunStatus
 from idpp.storage import DocumentStorage
 
@@ -22,7 +30,8 @@ def ingest_document(
     actor: AuthenticatedActor,
     max_upload_bytes: int,
     extractor: DocumentExtractor,
-) -> tuple[Document, ProcessingRun]:
+    invoice_extractor: InvoiceExtractor,
+) -> tuple[Document, ProcessingRun, InvoiceExtractionResult]:
     document_id = uuid4()
     stored = storage.put(
         document_id=document_id,
@@ -53,6 +62,8 @@ def ingest_document(
         kind=ProcessingRunKind.AUTOMATED,
         status=ProcessingRunStatus.RECEIVED,
         source_document_sha256=document.sha256,
+        llm_provider=invoice_extractor.provider_name,
+        llm_model=invoice_extractor.model_name,
     )
     session.add(run)
     session.flush()
@@ -60,6 +71,20 @@ def ingest_document(
     with storage.open(stored.storage_key) as original:
         extraction = extractor.extract(stored.mime_type, original.read())
     persist_extraction(session, run, extraction)
+    persisted_extraction = load_extraction(session, run.id)
+    try:
+        invoice_result = extract_invoice(persisted_extraction, invoice_extractor)
+    except InvoiceExtractionError as error:
+        invoice_result = review_invoice_extraction(
+            persisted_extraction,
+            reason_code=error.reason_code,
+        )
+    run.status = (
+        ProcessingRunStatus.COMPLETED
+        if invoice_result.outcome is ExtractionOutcome.COMPLETED
+        else ProcessingRunStatus.NEEDS_REVIEW
+    )
+    session.flush()
 
     append_audit_event(
         session,
@@ -87,6 +112,12 @@ def ingest_document(
             "extraction_sha256": run.extraction_sha256,
             "page_count": len(extraction.pages),
             "evidence_fragment_count": sum(len(page.evidence) for page in extraction.pages),
+            "invoice_extraction_outcome": invoice_result.outcome.value,
+            "invoice_extraction_reason_code": invoice_result.reason_code,
+            "invoice_field_count": len(invoice_result.response.fields),
+            "invoice_tax_count": len(invoice_result.response.taxes),
+            "llm_provider": run.llm_provider,
+            "llm_model": run.llm_model,
         },
     )
-    return document, run
+    return document, run, invoice_result

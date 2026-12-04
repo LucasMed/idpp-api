@@ -1,6 +1,6 @@
 # IDPP First Vertical Invoice Flow
 Objective: Deliver a locally runnable internal invoice-processing flow with traceable, reviewable results.
-Branch: `feature/idpp-first-vertical-t3` | Delivery strategy: `ask-on-risk` | Chain strategy: `feature-branch-chain` | Tests: `pytest` | Static checks: `ruff`
+Branch: `feature/idpp-first-vertical-t4` | Delivery strategy: `ask-on-risk` | Chain strategy: `feature-branch-chain` | Tests: `pytest` | Static checks: `ruff`
 
 ## Specs
 
@@ -173,7 +173,7 @@ Acceptance:
 - T1 — Local accounts, revocable sessions, CSRF, RBAC, authenticated audit actors, and administrator safeguards; linked S2/S6; route: inline (sequential security slice; no parallel writer trigger); status: completed; commit: `63d68aa`.
 - T2 — Document intake, bounded private filesystem storage, original-byte hash, metadata, and processing-run foundation; linked S1/S3/S6/S7; route: inline (sequential); status: completed; commits: `a803ee7`, `c2f2dae`.
 - T3 — Native PDF text extraction and Tesseract 5.5.5 OCR routing with page/region evidence; linked S3/S4/S6/S7; route: inline (sequential); status: completed; implementation commit: `60e7ca0`; follow-ups: `a87c624`, `6ff4d6b`.
-- T4 — Ollama/Qwen3.5:4b provider boundary and Pydantic structured extraction constrained to persisted page evidence, including partial-page outcomes; linked S3/S4/S8; route: inline (sequential); status: pending; commit: pending.
+- T4 — Ollama/Qwen3.5:4b provider boundary and Pydantic structured extraction constrained to persisted page evidence, including partial-page outcomes; linked S3/S4/S8; route: inline (sequential); status: in progress; risk: items 2 and 3 (invoice-text egress, API status contract); commit: pending.
 - T5 — Deterministic field/amount validation, review states, versioned corrections, audit events, canonical hashes, and verification; linked S5/S6/S7; route: inline (sequential); status: pending; commit: pending.
 - T6 — Minimal browser workflow for upload, processing status, and field review/correction; bounded evaluation dataset and end-to-end checks; linked S1/S2/S5/S8; route: inline (sequential); status: pending; commit: pending.
 
@@ -288,3 +288,8 @@ Initial authored-change forecast: approximately 900 lines across the vertical fl
   > - Fallo de renderizado: los metadatos no distinguen explícitamente ese fallo.
   > - Error de pypdf: deriva a needs_review, pero no registra un motivo específico ni intenta fallback OCR.
   > El PDF mixto con una página OCR vacía sí merece atención en T4: hay que determinar cómo consumir resultados parciales sin confundir una página sin texto con una extracción completa y confiable."
+- L17 — User request, verbatim: "podemos continuar con T4". Started T4 on `feature/idpp-first-vertical-t4`, based on merged T3 commit `79f1ca6`.
+- L18 — T4 implementation and tests are in progress. The final focused PostgreSQL-backed checks passed (32 tests), and the full disposable-PostgreSQL suite passed (54 tests); Ruff check/format and `git diff --check` passed. Two synthetic local Ollama inference attempts returned `The structured extraction provider is unavailable.` with 120-second and 300-second limits, although `/api/tags` listed `qwen3.5:4b`; real inference remains unverified, and no further model retry is planned.
+- L19 — Independent verification identified two provider-boundary failure paths: environment proxy settings could route the local request through a proxy, and truncated HTTP responses could escape sanitization. T4 now disables proxy auto-detection, sanitizes `HTTPException`, records provider/model and safe reason metadata, and routes empty/unusable outputs to review. Structured invoice type candidates are limited to A/B/C/E/T. The focused PostgreSQL-backed suite passed 27 tests after these corrections; the full post-correction suite remains pending.
+- L20 — After final formatting, the focused PostgreSQL-backed checks passed (36 tests), the full disposable-PostgreSQL suite passed (58 tests), and Ruff check/format plus `git diff --check` passed.
+- L21 — The bounded verifier recheck confirmed proxy auto-detection is disabled and truncated HTTP responses are sanitized. One advisory remains: an invalid object returned by a future non-Ollama provider uses the default `provider_unavailable` reason instead of `invalid_provider_output`; the current Ollama adapter validates its own response. Real Ollama inference remains unverified.

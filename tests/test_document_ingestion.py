@@ -24,6 +24,13 @@ from idpp.extraction import (
     PageExtraction,
 )
 from idpp.extraction_store import load_extraction, verify_extraction_snapshot
+from idpp.invoice_extraction import (
+    InvoiceEvidenceContext,
+    InvoiceExtractionError,
+    InvoiceExtractionResponse,
+    InvoiceFieldName,
+    InvoiceFieldProposal,
+)
 from idpp.models import EvidenceFragment, ExtractedPage, ProcessingRun, UserRole
 from tests.conftest import create_test_user, csrf_headers, login
 
@@ -68,6 +75,26 @@ class StaticDocumentExtractor:
         return self.result
 
 
+class StaticInvoiceExtractor:
+    provider_name = "test"
+    model_name = "test-model"
+
+    def __init__(
+        self,
+        response: InvoiceExtractionResponse | None = None,
+        error: Exception | None = None,
+    ) -> None:
+        self.response = response or InvoiceExtractionResponse()
+        self.error = error
+        self.context: InvoiceEvidenceContext | None = None
+
+    def extract(self, context: InvoiceEvidenceContext) -> InvoiceExtractionResponse:
+        self.context = context
+        if self.error is not None:
+            raise self.error
+        return self.response
+
+
 def upload_client(
     engine,
     storage_root: Path,
@@ -75,6 +102,7 @@ def upload_client(
     max_upload_bytes: int = 25 * 1024 * 1024,
     raise_server_exceptions: bool = True,
     document_extractor: DocumentExtractor | None = None,
+    invoice_extractor: StaticInvoiceExtractor | None = None,
 ) -> TestClient:
     settings = Settings(
         database_url="unused-by-injected-engine",
@@ -87,6 +115,7 @@ def upload_client(
             settings=settings,
             engine=engine,
             document_extractor=document_extractor or StaticDocumentExtractor(),
+            invoice_extractor=invoice_extractor or StaticInvoiceExtractor(),
         ),
         base_url="https://testserver",
         raise_server_exceptions=raise_server_exceptions,
@@ -148,7 +177,7 @@ def test_upload_persists_exact_bytes_hash_and_private_metadata(engine, tmp_path:
             {"document_id": document_id},
         ).one()
     assert run.run_number == 1
-    assert run.status == "processing"
+    assert run.status == "needs_review"
     assert run.source_document_sha256 == hashlib.sha256(PDF_BYTES).hexdigest()
     assert client.get(f"/storage/{object_key}").status_code == 404
     client.close()
@@ -192,8 +221,10 @@ def test_upload_persists_extraction_and_hash_per_processing_run(engine, tmp_path
 
     assert response.status_code == 201
     result = response.json()
-    assert result["status"] == "processing"
+    assert result["status"] == "needs_review"
     assert len(result["extraction_sha256"]) == 64
+    assert result["invoice_extraction"]["outcome"] == "needs_review"
+    assert result["invoice_extraction"]["reason_code"] == "no_invoice_candidates"
     run_id = UUID(result["processing_run_id"])
     with Session(engine) as session:
         run = session.get(ProcessingRun, run_id)
@@ -204,6 +235,8 @@ def test_upload_persists_extraction_and_hash_per_processing_run(engine, tmp_path
             select(EvidenceFragment).where(EvidenceFragment.processing_run_id == run_id)
         )
         assert run is not None
+        assert run.llm_provider == "test"
+        assert run.llm_model == "test-model"
         assert page is not None
         assert fragment is not None
         assert page.text == source_text
@@ -214,6 +247,86 @@ def test_upload_persists_extraction_and_hash_per_processing_run(engine, tmp_path
         assert fragment.top is None
         assert run.extraction_sha256 == result["extraction_sha256"]
         assert verify_extraction_snapshot(session, run_id)
+    client.close()
+
+
+def test_upload_returns_candidate_values_with_resolved_persisted_evidence(
+    engine, tmp_path: Path
+) -> None:
+    create_test_user(engine, "invoice-candidate-reviewer", role=UserRole.REVIEWER)
+    candidate = StaticInvoiceExtractor(
+        InvoiceExtractionResponse(
+            fields=[
+                InvoiceFieldProposal(
+                    field=InvoiceFieldName.ISSUER_NAME,
+                    value="Fixture invoice text",
+                    evidence_refs=["p1:e0"],
+                )
+            ]
+        )
+    )
+    client = upload_client(
+        engine,
+        tmp_path / "private-documents",
+        invoice_extractor=candidate,
+    )
+    login(client, "invoice-candidate-reviewer")
+
+    response = client.post(
+        "/documents",
+        files={"file": ("invoice.pdf", PDF_BYTES, "application/pdf")},
+        headers=csrf_headers(client),
+    )
+
+    assert response.status_code == 201
+    result = response.json()
+    assert result["status"] == "completed"
+    assert result["invoice_extraction"]["fields"] == [
+        {
+            "field": "issuer_name",
+            "value": "Fixture invoice text",
+            "evidence_refs": ["p1:e0"],
+        }
+    ]
+    assert result["invoice_extraction"]["evidence"] == [
+        {
+            "reference_id": "p1:e0",
+            "page_number": 1,
+            "source_text": "Fixture invoice text",
+            "method": "pdf_text",
+            "coordinates": None,
+        }
+    ]
+    assert candidate.context is not None
+    assert candidate.context.pages[0].text == "Fixture invoice text"
+    client.close()
+
+
+def test_provider_failure_keeps_upload_reviewable_without_exposing_provider_details(
+    engine, tmp_path: Path, caplog
+) -> None:
+    create_test_user(engine, "invoice-provider-failure-reviewer", role=UserRole.REVIEWER)
+    client = upload_client(
+        engine,
+        tmp_path / "private-documents",
+        invoice_extractor=StaticInvoiceExtractor(
+            error=InvoiceExtractionError("Sensitive model response must not escape.")
+        ),
+    )
+    login(client, "invoice-provider-failure-reviewer")
+
+    response = client.post(
+        "/documents",
+        files={"file": ("invoice.pdf", PDF_BYTES, "application/pdf")},
+        headers=csrf_headers(client),
+    )
+
+    assert response.status_code == 201
+    assert response.json()["status"] == "needs_review"
+    assert response.json()["invoice_extraction"]["reason_code"] == ("provider_unavailable")
+    assert "Sensitive model response" not in response.text
+    assert "Sensitive model response" not in caplog.text
+    assert len(document_storage_rows(engine)) == 1
     client.close()
 
 

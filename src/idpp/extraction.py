@@ -173,7 +173,11 @@ class DocumentExtractor:
 
         return ExtractionResult(
             pages=tuple(pages),
-            needs_review=needs_review or not any(_has_usable_text(page.text) for page in pages),
+            needs_review=(
+                needs_review
+                or not any(_has_usable_text(page.text) for page in pages)
+                or any(not _has_usable_text(page.text) for page in pages)
+            ),
         )
 
     def _extract_ocr_page(
