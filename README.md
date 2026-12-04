@@ -153,7 +153,21 @@ Schema changes are managed with Alembic. Apply migrations with:
 
 The test suite requires PostgreSQL. **Only use a disposable test database:** the test fixtures run migrations and clear all tables in the database named by `TEST_DATABASE_URL`. Never point this variable at a development or production database.
 
-Start the isolated PostgreSQL 17 test database. It binds to localhost and has no persistent volume:
+The easiest way to run tests is the wrapper script. It starts the existing isolated PostgreSQL 17 Compose service under a unique project name, allocates a localhost port, sets `TEST_DATABASE_URL` only for pytest, and removes the container and its data when the test process exits:
+
+```sh
+scripts/test-postgres.sh
+```
+
+Pass pytest arguments to run a subset:
+
+```sh
+scripts/test-postgres.sh tests/test_auth_rbac_edges.py -k csrf
+```
+
+The script requires a local Docker context, the `postgres:17-alpine` image already present locally, and dependencies installed in `.venv`. It does not pull images automatically; if needed, fetch the image explicitly with `docker pull postgres:17-alpine`.
+
+For manual runs, start the isolated test database. It binds to localhost and has no persistent volume:
 
 ```sh
 docker compose -f compose.test.yaml up -d --wait
@@ -171,7 +185,7 @@ TEST_DATABASE_URL=postgresql+psycopg://idpp_test:idpp-test-only@127.0.0.1:55433/
 Remove the test database container and discard its data:
 
 ```sh
-docker compose -f compose.test.yaml down
+docker compose -f compose.test.yaml down --volumes
 ```
 
 Static checks:
