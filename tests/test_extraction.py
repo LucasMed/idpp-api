@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import io
 from dataclasses import dataclass
 from types import SimpleNamespace
 
+from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -33,6 +35,16 @@ from idpp.models import (
     UserRole,
 )
 from tests.conftest import create_test_user
+
+
+def build_test_image() -> bytes:
+    output = io.BytesIO()
+    with Image.new("RGB", (200, 100), "white") as image:
+        image.save(output, format="PNG")
+    return output.getvalue()
+
+
+TEST_PNG = build_test_image()
 
 
 @dataclass
@@ -92,7 +104,7 @@ def build_ocr_result() -> OCRResult:
 
 
 def test_native_text_pdf_uses_pdf_text_without_calling_ocr() -> None:
-    renderer = FakePdfRenderer(RenderedImage(b"page-image", width=200, height=100), [])
+    renderer = FakePdfRenderer(RenderedImage(TEST_PNG, width=200, height=100), [])
     ocr = FakeOCREngine(build_ocr_result(), [])
     extractor = DocumentExtractor(
         pdf_text_extractor=FakePdfTextExtractor(["Factura A 0001"]),
@@ -115,7 +127,7 @@ def test_native_text_pdf_uses_pdf_text_without_calling_ocr() -> None:
 
 
 def test_scanned_pdf_page_is_rendered_then_ocr_evidence_is_normalized() -> None:
-    rendered = RenderedImage(b"rendered-page", width=200, height=100)
+    rendered = RenderedImage(TEST_PNG, width=200, height=100)
     renderer = FakePdfRenderer(rendered, [])
     ocr = FakeOCREngine(build_ocr_result(), [])
     extractor = DocumentExtractor(
@@ -132,14 +144,14 @@ def test_scanned_pdf_page_is_rendered_then_ocr_evidence_is_normalized() -> None:
     assert page.method is ExtractionMethod.OCR
     assert page.engine == "tesseract"
     assert renderer.calls == [0]
-    assert ocr.calls == [b"rendered-page"]
+    assert ocr.calls == [TEST_PNG]
     assert page.evidence[0].text == "Factura"
     assert page.evidence[0].coordinates == (0.1, 0.1, 0.35, 0.15)
     assert page.evidence[0].confidence == 0.96
 
 
 def test_image_upload_uses_ocr_without_pdf_rendering() -> None:
-    renderer = FakePdfRenderer(RenderedImage(b"unused", width=200, height=100), [])
+    renderer = FakePdfRenderer(RenderedImage(TEST_PNG, width=200, height=100), [])
     ocr = FakeOCREngine(build_ocr_result(), [])
     extractor = DocumentExtractor(
         pdf_text_extractor=FakePdfTextExtractor([]),
@@ -147,13 +159,13 @@ def test_image_upload_uses_ocr_without_pdf_rendering() -> None:
         ocr_engine=ocr,
     )
 
-    result = extractor.extract("image/jpeg", b"jpeg-image")
+    result = extractor.extract("image/png", TEST_PNG)
 
     assert len(result.pages) == 1
     assert result.pages[0].page_number == 1
     assert result.pages[0].method is ExtractionMethod.OCR
     assert result.pages[0].text == "Factura A 0001"
-    assert ocr.calls == [b"jpeg-image"]
+    assert ocr.calls == [TEST_PNG]
     assert renderer.calls == []
 
 
@@ -195,7 +207,7 @@ def test_tesseract_cli_requires_pinned_version_and_reads_tsv_word_regions(monkey
 
 
 def test_mixed_pdf_routes_only_pages_without_native_text_to_ocr() -> None:
-    renderer = FakePdfRenderer(RenderedImage(b"page-image", width=200, height=100), [])
+    renderer = FakePdfRenderer(RenderedImage(TEST_PNG, width=200, height=100), [])
     ocr = FakeOCREngine(build_ocr_result(), [])
     extractor = DocumentExtractor(
         pdf_text_extractor=FakePdfTextExtractor(["Factura nativa", ""]),
@@ -211,7 +223,7 @@ def test_mixed_pdf_routes_only_pages_without_native_text_to_ocr() -> None:
     ]
     assert [page.page_number for page in result.pages] == [1, 2]
     assert renderer.calls == [1]
-    assert ocr.calls == [b"page-image"]
+    assert ocr.calls == [TEST_PNG]
 
 
 def test_unrenderable_scanned_pdf_page_is_retained_for_human_review() -> None:
