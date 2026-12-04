@@ -15,7 +15,13 @@ from starlette.testclient import TestClient
 
 from idpp.app import create_app
 from idpp.config import Settings
-from idpp.models import AuditEvent, AuthSession, User, UserRole
+from idpp.models import (
+    USERNAME_UNIQUE_CONSTRAINT,
+    AuditEvent,
+    AuthSession,
+    User,
+    UserRole,
+)
 from tests.conftest import create_test_user, csrf_headers, login
 
 PASSWORD = "correct horse battery staple"
@@ -241,7 +247,7 @@ def test_three_concurrent_admin_demotions_preserve_one_active_admin(engine) -> N
 def test_migration_creates_auth_constraints_and_indexes(engine) -> None:
     inspector = inspect(engine)
     assert {"users", "auth_sessions", "audit_events"} <= set(inspector.get_table_names())
-    assert "uq_users_username_normalized" in {
+    assert USERNAME_UNIQUE_CONSTRAINT in {
         constraint["name"] for constraint in inspector.get_unique_constraints("users")
     }
     assert "ck_audit_events_actor_identity" in {

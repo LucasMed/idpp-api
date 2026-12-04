@@ -53,10 +53,13 @@ def enum_values(enum_type: type[StrEnum]) -> list[str]:
     return [member.value for member in enum_type]
 
 
+USERNAME_UNIQUE_CONSTRAINT = "uq_users_username_normalized"
+
+
 class User(Base):
     __tablename__ = "users"
     __table_args__ = (
-        UniqueConstraint("username_normalized", name="uq_users_username_normalized"),
+        UniqueConstraint("username_normalized", name=USERNAME_UNIQUE_CONSTRAINT),
         CheckConstraint(
             "length(username_normalized) BETWEEN 1 AND 120",
             name="ck_users_normalized_username_length",
