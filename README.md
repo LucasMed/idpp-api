@@ -2,7 +2,7 @@
 
 IDPP is an internal accounts-payable platform for receiving invoice documents, managing user access, and building an auditable processing workflow.
 
-> **Current status:** The first vertical delivers local accounts, role-based access, private document intake, per-run page-text extraction with OCR evidence, and an Ollama-backed structured-extraction path. The provider path is implemented, but real local inference remains unverified in this environment. Deterministic validation, persisted field review/corrections, and a browser UI are still planned.
+> **Current status:** The first vertical delivers local accounts, role-based access, private document intake, per-run page-text extraction with OCR evidence, and an Ollama-backed structured-extraction path. Real local inference was verified with a synthetic invoice; production accuracy and evaluation against a bounded dataset remain pending. Deterministic validation, persisted field review/corrections, and a browser UI are still planned.
 
 ## What is implemented
 
