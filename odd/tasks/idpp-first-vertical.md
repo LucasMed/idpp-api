@@ -1,6 +1,6 @@
 # IDPP First Vertical Invoice Flow
 Objective: Deliver a locally runnable internal invoice-processing flow with traceable, reviewable results.
-Branch: `feature/idpp-first-vertical` | Delivery strategy: `ask-on-risk` | Chain strategy: `feature-branch-chain` | Tests: `pytest` | Static checks: `ruff`
+Branch: `feature/idpp-first-vertical-t3` | Delivery strategy: `ask-on-risk` | Chain strategy: `feature-branch-chain` | Tests: `pytest` | Static checks: `ruff`
 
 ## Specs
 
@@ -61,6 +61,11 @@ User requirements:
 > "Rechazar excesos con HTTP 413."
 > "No confiar exclusivamente en el MIME type declarado por el cliente."
 > "Garantizar que los errores durante la ingesta no dejen archivos parciales o registros inconsistentes."
+> "Persistir el texto extraído por página y los fragmentos de evidencia en PostgreSQL."
+> "Trazabilidad por página: conservar número de página, texto extraído, método utilizado (pdf_text u ocr), motor y versión cuando corresponda."
+> "Evidencia: guardar referencias a página, coordenadas normalizadas, texto fuente y tipo de extracción. No inventar coordenadas para extracción directa de PDF si no están disponibles."
+> "Datos sensibles: no registrar texto completo en logs, errores ni mensajes de diagnóstico. El acceso debe quedar sujeto a la autorización existente."
+> "Permitir que T4 consulte la evidencia sin volver a procesar el archivo original."
 
 Acceptance:
 - Native-text PDFs use direct text extraction without invoking OCR.
@@ -72,6 +77,9 @@ Acceptance:
 - Files are private, never served as static public assets, and are not overwritten.
 - PostgreSQL metadata and the SHA-256 digest are verified against the exact stored bytes.
 - Failed ingestion leaves no partial file or inconsistent document record.
+- Extracted page text and evidence are persisted in PostgreSQL per processing run and are available to downstream extraction without reopening the original.
+- OCR evidence includes page and normalized region coordinates when available; native PDF text never receives invented coordinates.
+- Upload processing covers text PDFs, scanned PDFs, and supported images using the approved native-text/OCR route.
 
 ### S4 — Invoice fields and structured extraction
 User requirements:
@@ -113,11 +121,14 @@ User requirements:
 > "Las correcciones humanas preservan el valor originalmente extraído."
 > "Debe poder identificarse quién realizó una corrección y cuándo."
 > "Las correcciones y eventos de auditoría dentro de una misma transacción."
+> "Vinculación por ejecución: cada página y fragmento debe pertenecer a un processing_run. Un reprocesamiento genera nuevos registros, sin sobrescribir los anteriores."
+> "Mantener la relación con documento, ejecución y campos extraídos."
 
 Acceptance:
 - Reprocessing and human corrections create a new linked result version.
 - Prior extracted fields and validations remain unchanged.
 - Human corrections preserve the extracted original and record authenticated actor, time, action, and version references atomically.
+- Extracted pages and evidence fragments belong to one processing run; a later run creates new records and preserves earlier extraction versions.
 
 ### S7 — Integrity and provenance
 User requirements:
@@ -128,11 +139,17 @@ User requirements:
 > "Verificación reproducible de hashes."
 > "La garantía inicial será detección verificable de alteraciones e historial de trazabilidad, no inmutabilidad ni protección frente a administradores con acceso directo a la base de datos."
 > "No incorporar blockchain, firmas digitales ni almacenamiento inmutable en esta etapa."
+> "Integridad: incluir páginas y fragmentos en el snapshot canónico y su hash, según las reglas ya definidas."
+> "El hash permite detectar alteraciones en el contenido persistido."
+> "Retención: no incorporar borrado automático ni políticas de retención sin una decisión explícita posterior."
+> "No agregaría cifrado a nivel de campo, almacenamiento externo ni mecanismos de inmutabilidad en este incremento; los revisaremos si aparece una necesidad concreta."
 
 Acceptance:
 - Original bytes, extraction snapshots, validation snapshots, and run metadata have versioned SHA-256 digests.
 - Verification recomputes digests from canonical data and detects mismatches.
 - Product claims describe tamper detection, not immutability or protection against privileged database access.
+- The canonical extraction snapshot and digest cover persisted page text and evidence fragments bound to the processing run.
+- Diagnostics and logs do not include complete extracted text; no automatic deletion or retention policy is introduced.
 
 ### S8 — Evaluation and non-goals
 User requirements:
@@ -150,7 +167,7 @@ Acceptance:
 - T0 — Initialize Git-backed Python/PostgreSQL project configuration, local database service, and ODD tracking; linked S1-S8; route: inline (project setup); status: completed; commit: `393727b`.
 - T1 — Local accounts, revocable sessions, CSRF, RBAC, authenticated audit actors, and administrator safeguards; linked S2/S6; route: inline (sequential security slice; no parallel writer trigger); status: completed; commit: `63d68aa`.
 - T2 — Document intake, bounded private filesystem storage, original-byte hash, metadata, and processing-run foundation; linked S1/S3/S6/S7; route: inline (sequential); status: completed; commits: `a803ee7`, `c2f2dae`.
-- T3 — Native PDF text extraction and Tesseract 5.5.5 OCR routing with page/region evidence; linked S3/S4/S7; route: inline (sequential); status: pending; commit: pending.
+- T3 — Native PDF text extraction and Tesseract 5.5.5 OCR routing with page/region evidence; linked S3/S4/S6/S7; route: inline (sequential); status: verified, pending work-unit commit; commit: pending.
 - T4 — Ollama/Qwen3.5:4b provider boundary and Pydantic structured extraction constrained to source evidence; linked S4/S8; route: inline (sequential); status: pending; commit: pending.
 - T5 — Deterministic field/amount validation, review states, versioned corrections, audit events, canonical hashes, and verification; linked S5/S6/S7; route: inline (sequential); status: pending; commit: pending.
 - T6 — Minimal browser workflow for upload, processing status, and field review/correction; bounded evaluation dataset and end-to-end checks; linked S1/S2/S5/S8; route: inline (sequential); status: pending; commit: pending.
@@ -201,3 +218,28 @@ Initial authored-change forecast: approximately 900 lines across the vertical fl
   > Mantené el alcance y los criterios de aceptación separados. No consideres T2 terminado hasta verificar el comportamiento real contra PostgreSQL y el almacenamiento local."
 - L8 — User approved the proposed 25 MiB configurable maximum: "si me parece bien".
 - L9 — T2 verification completed against PostgreSQL and local filesystem: full suite 31 passed; Ruff check and format check passed; Alembic upgrade and check passed. Independent verification found no T2 blockers. The `/documents` body limit returns 413 above the configured cap without imposing that cap on unrelated routes (`/auth/login` retains its 422 validation response). Known scoped limitations: T2 uses signature sniffing rather than full PDF/image decoding (T3); abrupt process termination can leave an orphaned object. Completed in commits `a803ee7` and `c2f2dae`.
+- L10 — User request and approved design, verbatim:
+  > "Apruebo persistir el texto extraído y los fragmentos de evidencia en PostgreSQL, vinculados a cada processing_run y protegidos por el mecanismo de integridad de esa ejecución.
+  >
+  > Para este MVP, priorizaría trazabilidad y consistencia sobre evitar una duplicación controlada. El texto extraído es un resultado del procesamiento, no un reemplazo del documento original.
+  > Condiciones de diseño
+  > 1. Vinculación por ejecución: cada página y fragmento debe pertenecer a un processing_run. Un reprocesamiento genera nuevos registros, sin sobrescribir los anteriores.
+  > 2. Trazabilidad por página: conservar número de página, texto extraído, método utilizado (pdf_text u ocr), motor y versión cuando corresponda.
+  > 3. Evidencia: guardar referencias a página, coordenadas normalizadas, texto fuente y tipo de extracción. No inventar coordenadas para extracción directa de PDF si no están disponibles.
+  > 4. Integridad: incluir páginas y fragmentos en el snapshot canónico y su hash, según las reglas ya definidas.
+  > 5. Datos sensibles: no registrar texto completo en logs, errores ni mensajes de diagnóstico. El acceso debe quedar sujeto a la autorización existente.
+  > 6. Retención: no incorporar borrado automático ni políticas de retención sin una decisión explícita posterior.
+  > Alcance funcional
+  > - Persistir el texto extraído por página y los fragmentos de evidencia en PostgreSQL.
+  > - Mantener la relación con documento, ejecución y campos extraídos.
+  > - Permitir que T4 consulte la evidencia sin volver a procesar el archivo original.
+  > Criterios de aceptación
+  > - El texto de cada página puede recuperarse asociado a su ejecución.
+  > - Las evidencias apuntan a páginas y regiones correctas cuando existen coordenadas.
+  > - Los reprocesamientos conservan las versiones anteriores.
+  > - El hash permite detectar alteraciones en el contenido persistido.
+  > - No se filtra texto sensible en logs.
+  > - Las pruebas cubren PDFs con texto, PDFs escaneados e imágenes.
+  > Podés avanzar con ese enfoque en T3. No agregaría cifrado a nivel de campo, almacenamiento externo ni mecanismos de inmutabilidad en este incremento; los revisaremos si aparece una necesidad concreta."
+- L11 — User approved the proposed T3 library architecture with "si podemos hacer eso": pypdf for native PDF text, pypdfium2 for rendering scanned PDF pages, and Tesseract 5.5.5 for OCR. This approval does not include installing missing software; the current environment has no pypdf, pypdfium2, or Tesseract installation.
+- L12 — T3 implementation and verification: installed pypdf 6.21.4, pypdfium2 5.15.2, Pillow 12.3.0, and Tesseract 5.5.5 with `spa` and `eng` in the local environment after user authorization. The full PostgreSQL-backed suite passed 44 tests before the final unreadable-image correction; the focused regression test passed after it. Ruff check/format and Alembic upgrade/check passed. Independent verification found one S3 blocker: a signature-valid corrupt image returned 503 and rolled back instead of becoming reviewable. The implementation now validates image bytes and persists an empty OCR page with `needs_review`; the new focused regression is green. Remaining non-blocking verifier advisories: mixed PDFs with a blank OCR page remain at document status `processing` when another page has usable text; an unrenderable scanned page is recorded as empty `pdf_text`; a pypdf parse error does not attempt PDFium/OCR fallback. No full-suite rerun was performed after the bounded correction. No commit yet.

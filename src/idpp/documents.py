@@ -8,6 +8,8 @@ from sqlalchemy.orm import Session
 from idpp.audit import append_audit_event
 from idpp.auth import AuthenticatedActor
 from idpp.db import register_rollback_cleanup
+from idpp.extraction import DocumentExtractor
+from idpp.extraction_store import persist_extraction
 from idpp.models import Document, ProcessingRun, ProcessingRunKind, ProcessingRunStatus
 from idpp.storage import DocumentStorage
 
@@ -19,6 +21,7 @@ def ingest_document(
     upload: UploadFile,
     actor: AuthenticatedActor,
     max_upload_bytes: int,
+    extractor: DocumentExtractor,
 ) -> tuple[Document, ProcessingRun]:
     document_id = uuid4()
     stored = storage.put(
@@ -54,6 +57,10 @@ def ingest_document(
     session.add(run)
     session.flush()
 
+    with storage.open(stored.storage_key) as original:
+        extraction = extractor.extract(stored.mime_type, original.read())
+    persist_extraction(session, run, extraction)
+
     append_audit_event(
         session,
         actor=actor,
@@ -77,6 +84,9 @@ def ingest_document(
             "document_id": str(document.id),
             "run_number": run.run_number,
             "status": run.status.value,
+            "extraction_sha256": run.extraction_sha256,
+            "page_count": len(extraction.pages),
+            "evidence_fragment_count": sum(len(page.evidence) for page in extraction.pages),
         },
     )
     return document, run

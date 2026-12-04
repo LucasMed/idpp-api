@@ -2,7 +2,7 @@
 
 IDPP is an internal accounts-payable platform for receiving invoice documents, managing user access, and building an auditable processing workflow.
 
-> **Current status:** The first vertical delivers local accounts, role-based access, and private document intake. OCR, invoice-field extraction, human review, and a browser UI are planned but are not implemented yet.
+> **Current status:** The first vertical delivers local accounts, role-based access, private document intake, and per-run page-text extraction with OCR evidence. Invoice-field extraction, human review, and a browser UI are still planned.
 
 ## What is implemented
 
@@ -10,16 +10,19 @@ IDPP is an internal accounts-payable platform for receiving invoice documents, m
 - Revocable, server-side sessions using secure cookies and CSRF protection.
 - Administrator-only user management, including protection against disabling or demoting the last active administrator.
 - PDF, JPEG, and PNG invoice intake with a configurable size limit, content-signature checks, SHA-256 metadata, and private local filesystem storage.
-- PostgreSQL records for users, sessions, audit events, documents, and processing runs.
+- Native PDF text extraction and Tesseract 5.5.5 OCR for scanned PDF pages and images.
+- PostgreSQL records for users, sessions, audit events, documents, processing runs, extracted pages, and evidence fragments.
 - Alembic schema migrations and Docker Compose development/test database configurations.
 
-An upload currently creates a document record and a processing run in the `received` state. The API does not yet extract text, run OCR, generate invoice fields, or provide document listing/download endpoints.
+An upload creates a document and processing run, extracts page text and evidence, and stores a versioned extraction digest. Runs with usable text remain `processing` for later invoice-field extraction; documents without usable text are marked `needs_review`. The API does not yet generate invoice fields or provide document listing/download endpoints.
 
 ## Technology
 
 - Python 3.12
 - FastAPI and Pydantic
 - SQLAlchemy and PostgreSQL 17
+- pypdf and pypdfium2 for PDF processing
+- Tesseract OCR 5.5.5 for scanned content
 - Alembic
 - Argon2id (`argon2-cffi`)
 - Docker Compose for local PostgreSQL services
@@ -30,6 +33,7 @@ An upload currently creates a document record and a processing run in the `recei
 
 - Python 3.12
 - Docker with the Compose plugin
+- Tesseract CLI 5.5.5 with the `spa` and `eng` language data installed and available on `PATH`
 
 ### 1. Configure the environment
 
@@ -105,7 +109,7 @@ See `.env.example` for the local-development variables. The test database has a 
 | `GET` | `/auth/csrf` | Authenticated | Returns the CSRF token for the current session. |
 | `GET` | `/auth/me` | Authenticated | Returns the current user's public account details. |
 | `POST` | `/auth/logout` | Authenticated + CSRF | Revokes the current session. |
-| `POST` | `/documents` | Authenticated + CSRF | Uploads a document and creates its initial processing run. |
+| `POST` | `/documents` | Authenticated + CSRF | Uploads a document, extracts page text/evidence, and creates its initial processing run. |
 | `GET` | `/admin/users` | Administrator | Lists user accounts. |
 | `POST` | `/admin/users` | Administrator | Creates a user account. |
 | `PATCH` | `/admin/users/{id}` | Administrator | Updates a user's account, role, or active status. |
@@ -130,9 +134,13 @@ All state-changing authenticated operations derive the actor from the validated 
 - Files receive server-generated UUID-based storage keys; uploaded filenames are metadata, not storage paths.
 - Files are stored outside public application assets under `IDPP_STORAGE_ROOT`. Directories are created with owner-only permissions, and storage symlinks are rejected.
 - The original-byte SHA-256 digest, detected MIME type, size, filename, uploader, and storage reference are recorded.
+- Native-text PDF pages use pypdf directly; pages without useful native text and image uploads use Tesseract 5.5.5.
+- Extracted page text and evidence fragments are stored per processing run in PostgreSQL. OCR word evidence includes normalized page coordinates and confidence; native PDF evidence does not invent coordinates.
+- Each run's canonical extraction snapshot includes its pages and evidence. `processing_runs.extraction_sha256` detects later changes to the persisted snapshot.
+- Extraction records contain source text. The application does not write complete extracted text to logs or error messages, and no automatic retention policy is applied.
 - A failed database write triggers cleanup of the newly stored file.
 
-Current file validation checks signatures and extensions; it does not fully parse documents. OCR, text extraction, and invoice-data extraction are not yet part of the upload workflow.
+There is not yet a public endpoint for reading extracted pages. Later extraction stages can load the stored evidence by processing run without reopening the original file.
 
 ## Database and migrations
 
@@ -142,6 +150,8 @@ The current schema covers:
 - `audit_events`
 - `documents`
 - `processing_runs`
+- `extracted_pages`
+- `evidence_fragments`
 
 Schema changes are managed with Alembic. Apply migrations with:
 
@@ -199,7 +209,7 @@ Static checks:
 
 The current MVP targets one internal accounts-payable team. Multi-organization support, OIDC/SSO, cloud object storage, and immutable storage are not included.
 
-Planned work includes native PDF text extraction and OCR, evidence-backed structured invoice-field extraction, deterministic validation, human review and corrections, and a minimal browser workflow. Completing the upload flow does not establish production accuracy; evaluation against a bounded dataset is still required.
+Planned work includes evidence-backed structured invoice-field extraction, deterministic validation, human review and corrections, and a minimal browser workflow. Completing the upload and text-extraction flow does not establish production accuracy; evaluation against a bounded dataset is still required.
 
 ## License
 
