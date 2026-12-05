@@ -1,0 +1,223 @@
+from __future__ import annotations
+
+from decimal import Decimal
+
+import pytest
+
+from idpp.invoice_extraction import (
+    ExtractionOutcome,
+    InvoiceExtractionResponse,
+    InvoiceExtractionResult,
+    InvoiceFieldName,
+    InvoiceFieldProposal,
+    TaxBreakdownProposal,
+)
+from idpp.invoice_validation import (
+    AMOUNT_MISMATCH,
+    INVALID_AMOUNT_FORMAT,
+    INVALID_INVOICE_TYPE,
+    MISSING_REQUIRED_FIELD,
+    MISSING_REQUIRED_FIELDS,
+    NO_INVOICE_CANDIDATES,
+    TAX_TOTAL_MISMATCH,
+    VALIDATION_FAILED,
+    FieldSource,
+    InvoiceFieldState,
+    apply_human_correction,
+    canonical_amount,
+    parse_invoice_amount,
+    validate_field_value,
+    validate_invoice_result,
+)
+
+BASE_FIELDS: dict[InvoiceFieldName, str] = {
+    InvoiceFieldName.ISSUER_NAME: "Acme SA",
+    InvoiceFieldName.ISSUER_TAX_ID: "30-12345678-9",
+    InvoiceFieldName.ISSUE_DATE: "2026-12-01",
+    InvoiceFieldName.SUBTOTAL: "100.00",
+    InvoiceFieldName.TAX_TOTAL: "21.00",
+    InvoiceFieldName.TOTAL: "121.00",
+}
+
+
+def _field_proposal(name: InvoiceFieldName, value: str) -> InvoiceFieldProposal:
+    return InvoiceFieldProposal(field=name, value=value, evidence_refs=["p1:e0"])
+
+
+def _result(
+    fields: dict[InvoiceFieldName, str] | None = None,
+    *,
+    taxes: list[TaxBreakdownProposal] | None = None,
+    reason_code: str | None = None,
+) -> InvoiceExtractionResult:
+    selected = BASE_FIELDS if fields is None else fields
+    return InvoiceExtractionResult(
+        response=InvoiceExtractionResponse(
+            fields=[_field_proposal(name, value) for name, value in selected.items()],
+            taxes=taxes or [],
+        ),
+        outcome=ExtractionOutcome.COMPLETED,
+        reason_code=reason_code,
+        evidence_sources=(),
+    )
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("100", Decimal("100")),
+        ("1.234,56", Decimal("1234.56")),
+        ("1,234.56", Decimal("1234.56")),
+        ("1.234.567", Decimal("1234567")),
+        ("1,234,567", Decimal("1234567")),
+        ("1,50", Decimal("1.50")),
+        ("1.500", Decimal("1500")),
+        ("$ 1.234,56", Decimal("1234.56")),
+        ("ARS 12.345,67", Decimal("12345.67")),
+        ("USD 1,234.56", Decimal("1234.56")),
+    ],
+)
+def test_parse_invoice_amount_accepts_argentine_and_us_notation(
+    raw: str, expected: Decimal
+) -> None:
+    assert parse_invoice_amount(raw) == expected
+
+
+@pytest.mark.parametrize(
+    "raw",
+    ["", "   ", "abc", "-100", "1.2345", "12.34.56", "1,2,3", "1.2,3", "1.234.56"],
+)
+def test_parse_invoice_amount_rejects_invalid_values(raw: str) -> None:
+    assert parse_invoice_amount(raw) is None
+
+
+def test_canonical_amount_rounds_half_up_to_two_decimals() -> None:
+    assert canonical_amount(Decimal("1234.5")) == "1234.50"
+    assert canonical_amount(Decimal("0.005")) == "0.01"
+
+
+def test_validate_field_value_accepts_valid_invoice_type() -> None:
+    validated = validate_field_value(InvoiceFieldName.INVOICE_TYPE, "a", ())
+
+    assert validated.state is InvoiceFieldState.ACCEPTED
+    assert validated.validated_value == "A"
+
+
+def test_validate_field_value_flags_unknown_invoice_type() -> None:
+    validated = validate_field_value(InvoiceFieldName.INVOICE_TYPE, "Z", ())
+
+    assert validated.state is InvoiceFieldState.NEEDS_REVIEW
+    assert validated.reason_code == INVALID_INVOICE_TYPE
+
+
+def test_validate_field_value_canonicalizes_money_amount() -> None:
+    validated = validate_field_value(InvoiceFieldName.SUBTOTAL, "1.234,56", ("p1:e0",))
+
+    assert validated.state is InvoiceFieldState.ACCEPTED
+    assert validated.validated_value == "1234.56"
+    assert validated.evidence_refs == ("p1:e0",)
+
+
+def test_validate_field_value_flags_invalid_amount_format() -> None:
+    validated = validate_field_value(InvoiceFieldName.TOTAL, "not-a-number", ())
+
+    assert validated.state is InvoiceFieldState.NEEDS_REVIEW
+    assert validated.reason_code == INVALID_AMOUNT_FORMAT
+
+
+def test_validate_invoice_result_completes_when_coherent_and_complete() -> None:
+    validation = validate_invoice_result(_result())
+
+    assert validation.outcome is ExtractionOutcome.COMPLETED
+    assert validation.issue_reason_code is None
+    assert all(item.state is InvoiceFieldState.ACCEPTED for item in validation.fields)
+
+
+def test_validate_invoice_result_reports_missing_required_fields() -> None:
+    fields = dict(BASE_FIELDS)
+    del fields[InvoiceFieldName.ISSUER_TAX_ID]
+
+    validation = validate_invoice_result(_result(fields))
+
+    assert validation.outcome is ExtractionOutcome.NEEDS_REVIEW
+    assert validation.issue_reason_code == MISSING_REQUIRED_FIELDS
+    missing = next(
+        item for item in validation.fields if item.field is InvoiceFieldName.ISSUER_TAX_ID
+    )
+    assert missing.state is InvoiceFieldState.NOT_FOUND
+    assert missing.reason_code == MISSING_REQUIRED_FIELD
+
+
+def test_validate_invoice_result_flags_incoherent_amounts() -> None:
+    fields = dict(BASE_FIELDS)
+    fields[InvoiceFieldName.TOTAL] = "130.00"
+
+    validation = validate_invoice_result(_result(fields))
+
+    assert validation.outcome is ExtractionOutcome.NEEDS_REVIEW
+    assert validation.issue_reason_code == VALIDATION_FAILED
+    money_fields = [
+        item
+        for item in validation.fields
+        if item.field
+        in {
+            InvoiceFieldName.SUBTOTAL,
+            InvoiceFieldName.TAX_TOTAL,
+            InvoiceFieldName.TOTAL,
+        }
+    ]
+    assert all(item.state is InvoiceFieldState.NEEDS_REVIEW for item in money_fields)
+    assert all(item.reason_code == AMOUNT_MISMATCH for item in money_fields)
+
+
+def test_validate_invoice_result_flags_tax_sum_mismatch() -> None:
+    taxes = [
+        TaxBreakdownProposal(
+            tax_label="IVA 21%",
+            taxable_base="100.00",
+            rate="21",
+            amount="19.00",
+            evidence_refs=["p1:e0"],
+        )
+    ]
+
+    validation = validate_invoice_result(_result(taxes=taxes))
+
+    assert validation.outcome is ExtractionOutcome.NEEDS_REVIEW
+    assert validation.issue_reason_code == VALIDATION_FAILED
+    assert all(item.reason_code == TAX_TOTAL_MISMATCH for item in validation.taxes)
+
+
+def test_validate_invoice_result_requires_review_without_candidates() -> None:
+    validation = validate_invoice_result(_result({}))
+
+    assert validation.outcome is ExtractionOutcome.NEEDS_REVIEW
+    assert validation.issue_reason_code == NO_INVOICE_CANDIDATES
+
+
+def test_validate_invoice_result_passes_through_blocking_extraction_reason() -> None:
+    validation = validate_invoice_result(_result({}, reason_code="provider_unavailable"))
+
+    assert validation.outcome is ExtractionOutcome.NEEDS_REVIEW
+    assert validation.issue_reason_code == "provider_unavailable"
+
+
+def test_apply_human_correction_updates_state_and_source() -> None:
+    fields = dict(BASE_FIELDS)
+    del fields[InvoiceFieldName.ISSUER_TAX_ID]
+    validation = validate_invoice_result(_result(fields))
+
+    corrected = apply_human_correction(validation, InvoiceFieldName.ISSUER_TAX_ID, "30-99999999-9")
+
+    assert corrected.outcome is ExtractionOutcome.COMPLETED
+    field = next(item for item in corrected.fields if item.field is InvoiceFieldName.ISSUER_TAX_ID)
+    assert field.state is InvoiceFieldState.ACCEPTED
+    assert field.validated_value == "30-99999999-9"
+    assert field.source is FieldSource.HUMAN
+
+
+def test_apply_human_correction_requires_a_value() -> None:
+    validation = validate_invoice_result(_result())
+
+    with pytest.raises(ValueError):
+        apply_human_correction(validation, InvoiceFieldName.ISSUER_NAME, "   ")
