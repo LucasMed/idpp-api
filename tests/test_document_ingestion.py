@@ -306,12 +306,17 @@ def test_upload_returns_candidate_values_with_resolved_persisted_evidence(
 
 def test_upload_completes_when_required_fields_are_present(engine, tmp_path: Path) -> None:
     create_test_user(engine, "invoice-complete-reviewer", role=UserRole.REVIEWER)
+    coherent_values = {
+        InvoiceFieldName.SUBTOTAL: "100.00",
+        InvoiceFieldName.TAX_TOTAL: "21.00",
+        InvoiceFieldName.TOTAL: "121.00",
+    }
     candidate = StaticInvoiceExtractor(
         InvoiceExtractionResponse(
             fields=[
                 InvoiceFieldProposal(
                     field=name,
-                    value="1",
+                    value=coherent_values.get(name, "1"),
                     evidence_refs=["p1:e0"],
                 )
                 for name in REQUIRED_INVOICE_FIELDS

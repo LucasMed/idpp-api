@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from idpp.invoice_extraction import InvoiceFieldName
 from idpp.models import UserRole
 
 
@@ -36,3 +37,8 @@ class UserUpdateInput(StrictInput):
         ):
             raise ValueError("At least one account field must be provided.")
         return self
+
+
+class InvoiceCorrectionInput(StrictInput):
+    field: InvoiceFieldName
+    value: str = Field(min_length=1, max_length=500)
