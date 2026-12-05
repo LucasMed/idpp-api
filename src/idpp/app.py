@@ -32,7 +32,12 @@ from idpp.db import DbSession, build_engine, build_session_factory
 from idpp.documents import ingest_document
 from idpp.extraction import DocumentExtractor, ExtractionRuntimeUnavailable
 from idpp.extraction_store import ExtractionPersistenceError
+from idpp.invoice_extraction import (
+    InvoiceExtractor,
+    invoice_extraction_payload,
+)
 from idpp.models import AuthSession, User
+from idpp.provider_factory import build_invoice_extractor
 from idpp.schemas import LoginInput, UserCreateInput, UserUpdateInput
 from idpp.security import (
     csrf_token_for_login,
@@ -64,6 +69,7 @@ def create_app(
     settings: Settings | None = None,
     engine: Engine | None = None,
     document_extractor: DocumentExtractor | None = None,
+    invoice_extractor: InvoiceExtractor | None = None,
 ) -> FastAPI:
     app_settings = settings or Settings()
     app_engine = engine or build_engine(app_settings.database_url)
@@ -73,6 +79,7 @@ def create_app(
     app.state.session_factory = build_session_factory(app_engine)
     app.state.document_storage = LocalFilesystemDocumentStore(app_settings.storage_root)
     app.state.document_extractor = document_extractor or DocumentExtractor()
+    app.state.invoice_extractor = invoice_extractor or build_invoice_extractor(app_settings)
 
     @app.get("/healthz")
     def health() -> dict[str, str]:
@@ -178,13 +185,14 @@ def create_app(
     ) -> dict[str, object]:
         storage: DocumentStorage = request.app.state.document_storage
         try:
-            document, run = ingest_document(
+            document, run, invoice_result = ingest_document(
                 db,
                 storage=storage,
                 upload=file,
                 actor=actor,
                 max_upload_bytes=request.app.state.settings.max_upload_bytes,
                 extractor=request.app.state.document_extractor,
+                invoice_extractor=request.app.state.invoice_extractor,
             )
         except DocumentTooLarge as error:
             raise HTTPException(
@@ -222,6 +230,7 @@ def create_app(
             "mime_type": document.mime_type,
             "sha256": document.sha256,
             "extraction_sha256": run.extraction_sha256,
+            "invoice_extraction": invoice_extraction_payload(invoice_result),
         }
 
     @app.post("/auth/logout", status_code=status.HTTP_204_NO_CONTENT)

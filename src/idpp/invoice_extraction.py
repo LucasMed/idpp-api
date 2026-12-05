@@ -1,0 +1,265 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Protocol
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from idpp.extraction import ExtractionResult
+
+
+class InvoiceFieldName(StrEnum):
+    ISSUER_NAME = "issuer_name"
+    ISSUER_TAX_ID = "issuer_tax_id"
+    INVOICE_TYPE = "invoice_type"
+    INVOICE_VARIANT = "invoice_variant"
+    POINT_OF_SALE = "point_of_sale"
+    INVOICE_NUMBER = "invoice_number"
+    ISSUE_DATE = "issue_date"
+    SERVICE_DATE = "service_date"
+    DUE_DATE = "due_date"
+    CURRENCY = "currency"
+    SUBTOTAL = "subtotal"
+    TAX_TOTAL = "tax_total"
+    TOTAL = "total"
+    LEGEND = "legend"
+
+
+class InvoiceFiscalClass(StrEnum):
+    A = "A"
+    B = "B"
+    C = "C"
+    E = "E"
+    T = "T"
+
+
+class InvoiceFieldProposal(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    field: InvoiceFieldName
+    value: str = Field(min_length=1, max_length=500)
+    evidence_refs: list[str] = Field(min_length=1, max_length=16)
+
+    @model_validator(mode="after")
+    def evidence_references_are_unique(self) -> InvoiceFieldProposal:
+        if len(set(self.evidence_refs)) != len(self.evidence_refs):
+            raise ValueError("Evidence references must be unique.")
+        if self.field is InvoiceFieldName.INVOICE_TYPE and self.value not in {
+            member.value for member in InvoiceFiscalClass
+        }:
+            raise ValueError("Invoice type must be A, B, C, E, or T.")
+        return self
+
+
+class TaxBreakdownProposal(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    tax_label: str = Field(min_length=1, max_length=120)
+    taxable_base: str | None = Field(default=None, max_length=80)
+    rate: str | None = Field(default=None, max_length=40)
+    amount: str = Field(min_length=1, max_length=80)
+    evidence_refs: list[str] = Field(min_length=1, max_length=16)
+
+    @model_validator(mode="after")
+    def evidence_references_are_unique(self) -> TaxBreakdownProposal:
+        if len(set(self.evidence_refs)) != len(self.evidence_refs):
+            raise ValueError("Evidence references must be unique.")
+        return self
+
+
+class InvoiceExtractionResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    fields: list[InvoiceFieldProposal] = Field(default_factory=list, max_length=14)
+    taxes: list[TaxBreakdownProposal] = Field(default_factory=list, max_length=20)
+
+    @model_validator(mode="after")
+    def field_names_are_unique(self) -> InvoiceExtractionResponse:
+        names = [proposal.field for proposal in self.fields]
+        if len(set(names)) != len(names):
+            raise ValueError("Invoice field names must be unique.")
+        return self
+
+
+class InvoiceEvidenceSource(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reference_id: str
+    page_number: int = Field(ge=1)
+    source_text: str
+    method: str
+    coordinates: tuple[float, float, float, float] | None = None
+
+
+class InvoiceEvidencePage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    page_number: int = Field(ge=1)
+    text: str
+    method: str
+    evidence_refs: list[str]
+
+
+class InvoiceEvidenceContext(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    pages: list[InvoiceEvidencePage]
+    sources: list[InvoiceEvidenceSource] = Field(default_factory=list)
+    partial: bool
+
+
+class InvoiceExtractor(Protocol):
+    provider_name: str
+    model_name: str
+
+    def extract(self, context: InvoiceEvidenceContext) -> InvoiceExtractionResponse: ...
+
+
+class InvoiceExtractionError(Exception):
+    """Structured invoice extraction could not produce a safe result."""
+
+    def __init__(self, message: str, *, reason_code: str = "provider_unavailable") -> None:
+        super().__init__(message)
+        self.reason_code = reason_code
+
+
+class ExtractionOutcome(StrEnum):
+    COMPLETED = "completed"
+    NEEDS_REVIEW = "needs_review"
+
+
+@dataclass(frozen=True)
+class InvoiceExtractionResult:
+    response: InvoiceExtractionResponse
+    outcome: ExtractionOutcome
+    reason_code: str | None
+    evidence_sources: tuple[InvoiceEvidenceSource, ...]
+
+
+def extract_invoice(
+    extraction: ExtractionResult,
+    provider: InvoiceExtractor,
+) -> InvoiceExtractionResult:
+    context = _build_evidence_context(extraction)
+    has_usable_page = any(page.evidence_refs for page in context.pages)
+    if not has_usable_page:
+        return InvoiceExtractionResult(
+            response=InvoiceExtractionResponse(),
+            outcome=ExtractionOutcome.NEEDS_REVIEW,
+            reason_code="no_usable_page_evidence",
+            evidence_sources=tuple(context.sources),
+        )
+
+    try:
+        response = InvoiceExtractionResponse.model_validate(provider.extract(context))
+    except (TypeError, ValidationError):
+        raise InvoiceExtractionError(
+            "The provider returned invalid structured output.",
+            reason_code="invalid_provider_output",
+        ) from None
+    available_references = {source.reference_id for source in context.sources}
+    for proposal in [*response.fields, *response.taxes]:
+        if not set(proposal.evidence_refs).issubset(available_references):
+            raise InvoiceExtractionError(
+                "The provider returned an unknown evidence reference.",
+                reason_code="invalid_evidence_reference",
+            )
+
+    partial = context.partial or any(not _has_usable_text(page.text) for page in context.pages)
+    if not response.fields and not response.taxes:
+        return InvoiceExtractionResult(
+            response=response,
+            outcome=ExtractionOutcome.NEEDS_REVIEW,
+            reason_code="no_invoice_candidates",
+            evidence_sources=tuple(context.sources),
+        )
+    return InvoiceExtractionResult(
+        response=response,
+        outcome=ExtractionOutcome.NEEDS_REVIEW if partial else ExtractionOutcome.COMPLETED,
+        reason_code="partial_page_evidence" if partial else None,
+        evidence_sources=tuple(context.sources),
+    )
+
+
+def review_invoice_extraction(
+    extraction: ExtractionResult,
+    *,
+    reason_code: str,
+) -> InvoiceExtractionResult:
+    context = _build_evidence_context(extraction)
+    return InvoiceExtractionResult(
+        response=InvoiceExtractionResponse(),
+        outcome=ExtractionOutcome.NEEDS_REVIEW,
+        reason_code=reason_code,
+        evidence_sources=tuple(context.sources),
+    )
+
+
+def invoice_extraction_payload(result: InvoiceExtractionResult) -> dict[str, object]:
+    proposals = [*result.response.fields, *result.response.taxes]
+    cited_ids = {reference for proposal in proposals for reference in proposal.evidence_refs}
+    return {
+        "outcome": result.outcome.value,
+        "reason_code": result.reason_code,
+        "fields": [proposal.model_dump(mode="json") for proposal in result.response.fields],
+        "taxes": [proposal.model_dump(mode="json") for proposal in result.response.taxes],
+        "evidence": [
+            source.model_dump(mode="json")
+            for source in result.evidence_sources
+            if source.reference_id in cited_ids
+        ],
+    }
+
+
+def _build_evidence_context(extraction: ExtractionResult) -> InvoiceEvidenceContext:
+    pages: list[InvoiceEvidencePage] = []
+    sources: list[InvoiceEvidenceSource] = []
+    for page in extraction.pages:
+        page_refs: list[str] = []
+        page_text = page.text if _has_usable_text(page.text) else ""
+        if page_text:
+            page_reference = f"p{page.page_number}:page"
+            page_refs.append(page_reference)
+            sources.append(
+                InvoiceEvidenceSource(
+                    reference_id=page_reference,
+                    page_number=page.page_number,
+                    source_text=page_text,
+                    method=page.method.value,
+                )
+            )
+        for index, fragment in enumerate(page.evidence):
+            if not _has_usable_text(fragment.text):
+                continue
+            reference = f"p{page.page_number}:e{index}"
+            page_refs.append(reference)
+            sources.append(
+                InvoiceEvidenceSource(
+                    reference_id=reference,
+                    page_number=page.page_number,
+                    source_text=fragment.text,
+                    method=fragment.method.value,
+                    coordinates=fragment.coordinates,
+                )
+            )
+        pages.append(
+            InvoiceEvidencePage(
+                page_number=page.page_number,
+                text=page_text,
+                method=page.method.value,
+                evidence_refs=page_refs,
+            )
+        )
+    return InvoiceEvidenceContext(
+        pages=pages,
+        sources=sources,
+        partial=(
+            extraction.needs_review
+            or any(not _has_usable_text(page.text) for page in extraction.pages)
+        ),
+    )
+
+
+def _has_usable_text(text: str) -> bool:
+    return any(character.isalnum() for character in text)

@@ -2,7 +2,7 @@
 
 IDPP is an internal accounts-payable platform for receiving invoice documents, managing user access, and building an auditable processing workflow.
 
-> **Current status:** The first vertical delivers local accounts, role-based access, private document intake, and per-run page-text extraction with OCR evidence. Invoice-field extraction, human review, and a browser UI are still planned.
+> **Current status:** The first vertical delivers local accounts, role-based access, private document intake, per-run page-text extraction with OCR evidence, and an Ollama-backed structured-extraction path. Real local inference was verified with a synthetic invoice; production accuracy and evaluation against a bounded dataset remain pending. Deterministic validation, persisted field review/corrections, and a browser UI are still planned.
 
 ## What is implemented
 
@@ -11,10 +11,11 @@ IDPP is an internal accounts-payable platform for receiving invoice documents, m
 - Administrator-only user management, including protection against disabling or demoting the last active administrator.
 - PDF, JPEG, and PNG invoice intake with a configurable size limit, content-signature checks, SHA-256 metadata, and private local filesystem storage.
 - Native PDF text extraction and Tesseract 5.5.5 OCR for scanned PDF pages and images.
+- Pydantic-validated invoice-header and totals proposals through local Ollama using `qwen3.5:4b`.
 - PostgreSQL records for users, sessions, audit events, documents, processing runs, extracted pages, and evidence fragments.
 - Alembic schema migrations and Docker Compose development/test database configurations.
 
-An upload creates a document and processing run, extracts page text and evidence, and stores a versioned extraction digest. Runs with usable text remain `processing` for later invoice-field extraction; documents without usable text are marked `needs_review`. The API does not yet generate invoice fields or provide document listing/download endpoints.
+An upload creates a document and processing run, extracts and persists page text/evidence, then asks the configured local Ollama model for structured header and total candidates. Complete evidence with at least one candidate produces a `completed` run; partial page evidence can produce candidates from available pages but ends in `needs_review`. No usable evidence, an empty model response, or an unavailable/invalid provider response also ends in `needs_review`. Each returned candidate cites evidence references resolved to persisted page text or evidence fragments. These are proposals only: deterministic acceptance, field persistence, human corrections, and evaluation remain later work. The API does not yet provide document listing/download endpoints.
 
 ## Technology
 
@@ -23,6 +24,7 @@ An upload creates a document and processing run, extracts page text and evidence
 - SQLAlchemy and PostgreSQL 17
 - pypdf and pypdfium2 for PDF processing
 - Tesseract OCR 5.5.5 for scanned content
+- Ollama for local structured invoice extraction
 - Alembic
 - Argon2id (`argon2-cffi`)
 - Docker Compose for local PostgreSQL services
@@ -34,6 +36,7 @@ An upload creates a document and processing run, extracts page text and evidence
 - Python 3.12
 - Docker with the Compose plugin
 - Tesseract CLI 5.5.5 with the `spa` and `eng` language data installed and available on `PATH`
+- Ollama running locally with the `qwen3.5:4b` model available
 
 ### 1. Configure the environment
 
@@ -92,6 +95,10 @@ Application settings use the `IDPP_` environment-variable prefix and are loaded 
 | `IDPP_COOKIE_SAMESITE` | No | `lax` | Session-cookie policy: `lax` or `strict`. |
 | `IDPP_SESSION_COOKIE_NAME` | No | `idpp_session` | Name of the authenticated session cookie. |
 | `IDPP_LOGIN_NONCE_COOKIE_NAME` | No | `idpp_login_nonce` | Name of the pre-login CSRF nonce cookie. |
+| `IDPP_INVOICE_PROVIDER` | No | `ollama` | Invoice extraction provider selection. Only `ollama` is supported today; an unknown value fails at startup. |
+| `IDPP_OLLAMA_BASE_URL` | No | `http://localhost:11434` | Local Ollama HTTP endpoint; only loopback hosts are accepted, and redirects are rejected. |
+| `IDPP_OLLAMA_MODEL` | No | `qwen3.5:4b` | Ollama model used to propose structured invoice fields. |
+| `IDPP_OLLAMA_TIMEOUT_SECONDS` | No | `120` | Maximum wait for one structured extraction request; accepted range is 1–600 seconds. |
 | `IDPP_DB_PASSWORD` | Compose | — | Password required by the development PostgreSQL service. |
 | `IDPP_DB_PORT` | Compose | `55432` | Host port for the development database. |
 | `IDPP_TEST_DB_PORT` | Test Compose | `55433` | Host port for the disposable test database. |
@@ -109,7 +116,7 @@ See `.env.example` for the local-development variables. The test database has a 
 | `GET` | `/auth/csrf` | Authenticated | Returns the CSRF token for the current session. |
 | `GET` | `/auth/me` | Authenticated | Returns the current user's public account details. |
 | `POST` | `/auth/logout` | Authenticated + CSRF | Revokes the current session. |
-| `POST` | `/documents` | Authenticated + CSRF | Uploads a document, extracts page text/evidence, and creates its initial processing run. |
+| `POST` | `/documents` | Authenticated + CSRF | Uploads a document, persists page text/evidence, and returns structured invoice candidates with resolved citations. |
 | `GET` | `/admin/users` | Administrator | Lists user accounts. |
 | `POST` | `/admin/users` | Administrator | Creates a user account. |
 | `PATCH` | `/admin/users/{id}` | Administrator | Updates a user's account, role, or active status. |
@@ -137,6 +144,10 @@ All state-changing authenticated operations derive the actor from the validated 
 - Native-text PDF pages use pypdf directly; pages without useful native text and image uploads use Tesseract 5.5.5.
 - Extracted page text and evidence fragments are stored per processing run in PostgreSQL. OCR word evidence includes normalized page coordinates and confidence; native PDF evidence does not invent coordinates.
 - Each run's canonical extraction snapshot includes its pages and evidence. `processing_runs.extraction_sha256` detects later changes to the persisted snapshot.
+- Structured extraction reads the persisted run evidence and never reopens the original or invokes PDF/OCR libraries again. The model can return only field values and evidence-reference IDs; page numbers, source text, and coordinates in the API response are resolved from stored evidence.
+- The Ollama adapter disables proxy auto-detection and rejects all HTTP redirects so invoice evidence stays on the configured loopback endpoint.
+- A mixed document with any page lacking usable text remains `needs_review`, even when candidates can be extracted from other pages. No usable evidence, an empty model response, or provider failure is a terminal review outcome, not a lingering `processing` run.
+- Candidate fields and tax breakdowns are returned by the upload response but are not yet persisted or accepted. Deterministic validation and versioned field persistence are planned for T5.
 - Extraction records contain source text. The application does not write complete extracted text to logs or error messages, and no automatic retention policy is applied.
 - A failed database write triggers cleanup of the newly stored file.
 
@@ -209,7 +220,7 @@ Static checks:
 
 The current MVP targets one internal accounts-payable team. Multi-organization support, OIDC/SSO, cloud object storage, and immutable storage are not included.
 
-Planned work includes evidence-backed structured invoice-field extraction, deterministic validation, human review and corrections, and a minimal browser workflow. Completing the upload and text-extraction flow does not establish production accuracy; evaluation against a bounded dataset is still required.
+Planned work includes deterministic field validation and persistence, human review/corrections, a minimal browser workflow, and evaluation against a bounded dataset. Completing structured extraction does not establish production accuracy.
 
 ## License
 
