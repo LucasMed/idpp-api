@@ -19,6 +19,7 @@ from idpp.extraction import (
     PageExtraction,
     RenderedImage,
     TesseractOCREngine,
+    _is_decodable_image,
 )
 from idpp.extraction_store import (
     load_extraction,
@@ -419,3 +420,15 @@ def test_ocr_fragments_keep_normalized_regions_and_confidence(engine) -> None:
         assert fragment.width == 0.35
         assert fragment.height == 0.15
         assert fragment.confidence == 0.96
+
+
+def test_decompression_bomb_sized_image_is_rejected_before_ocr() -> None:
+    output = io.BytesIO()
+    with Image.new("L", (6400, 6400), 0) as image:
+        image.save(output, format="PNG")
+
+    assert _is_decodable_image(output.getvalue()) is False
+
+
+def test_normal_sized_image_remains_decodable() -> None:
+    assert _is_decodable_image(TEST_PNG) is True

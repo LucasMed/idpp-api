@@ -15,6 +15,10 @@ TESSERACT_REQUIRED_VERSION = "5.5.5"
 _TESSERACT_VERSION = re.compile(r"^tesseract\s+(\S+)", re.IGNORECASE)
 _PDF_RENDER_SCALE = 300 / 72
 _MAX_RENDERED_PIXELS = 12_000_000
+# Pillow's default decompression-bomb threshold is roughly 89M pixels, which
+# is far looser than the PDF render cap. Direct image uploads are bounded to
+# this explicit limit so a small compressed file cannot force a huge decode.
+_MAX_DECODABLE_IMAGE_PIXELS = 40_000_000
 
 
 class ExtractionMethod(StrEnum):
@@ -371,6 +375,10 @@ def _is_decodable_image(content: bytes) -> bool:
         from PIL import Image
     except ImportError:
         raise ExtractionRuntimeUnavailable("Image validation is not installed.") from None
+
+    current_limit = Image.MAX_IMAGE_PIXELS
+    if current_limit is None or current_limit > _MAX_DECODABLE_IMAGE_PIXELS:
+        Image.MAX_IMAGE_PIXELS = _MAX_DECODABLE_IMAGE_PIXELS
 
     try:
         with warnings.catch_warnings():
