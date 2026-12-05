@@ -25,6 +25,7 @@ from idpp.extraction import (
 )
 from idpp.extraction_store import load_extraction, verify_extraction_snapshot
 from idpp.invoice_extraction import (
+    REQUIRED_INVOICE_FIELDS,
     InvoiceEvidenceContext,
     InvoiceExtractionError,
     InvoiceExtractionResponse,
@@ -280,7 +281,8 @@ def test_upload_returns_candidate_values_with_resolved_persisted_evidence(
 
     assert response.status_code == 201
     result = response.json()
-    assert result["status"] == "completed"
+    assert result["status"] == "needs_review"
+    assert result["invoice_extraction"]["reason_code"] == "missing_required_fields"
     assert result["invoice_extraction"]["fields"] == [
         {
             "field": "issuer_name",
@@ -299,6 +301,41 @@ def test_upload_returns_candidate_values_with_resolved_persisted_evidence(
     ]
     assert candidate.context is not None
     assert candidate.context.pages[0].text == "Fixture invoice text"
+    client.close()
+
+
+def test_upload_completes_when_required_fields_are_present(engine, tmp_path: Path) -> None:
+    create_test_user(engine, "invoice-complete-reviewer", role=UserRole.REVIEWER)
+    candidate = StaticInvoiceExtractor(
+        InvoiceExtractionResponse(
+            fields=[
+                InvoiceFieldProposal(
+                    field=name,
+                    value="1",
+                    evidence_refs=["p1:e0"],
+                )
+                for name in REQUIRED_INVOICE_FIELDS
+            ]
+        )
+    )
+    client = upload_client(
+        engine,
+        tmp_path / "private-documents",
+        invoice_extractor=candidate,
+    )
+    login(client, "invoice-complete-reviewer")
+
+    response = client.post(
+        "/documents",
+        files={"file": ("invoice.pdf", PDF_BYTES, "application/pdf")},
+        headers=csrf_headers(client),
+    )
+
+    assert response.status_code == 201
+    result = response.json()
+    assert result["status"] == "completed"
+    assert result["invoice_extraction"]["outcome"] == "completed"
+    assert result["invoice_extraction"]["reason_code"] is None
     client.close()
 
 
