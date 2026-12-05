@@ -37,7 +37,7 @@ from idpp.invoice_extraction import (
     invoice_extraction_payload,
 )
 from idpp.models import AuthSession, User
-from idpp.ollama_provider import OllamaInvoiceExtractor
+from idpp.provider_factory import build_invoice_extractor
 from idpp.schemas import LoginInput, UserCreateInput, UserUpdateInput
 from idpp.security import (
     csrf_token_for_login,
@@ -79,11 +79,7 @@ def create_app(
     app.state.session_factory = build_session_factory(app_engine)
     app.state.document_storage = LocalFilesystemDocumentStore(app_settings.storage_root)
     app.state.document_extractor = document_extractor or DocumentExtractor()
-    app.state.invoice_extractor = invoice_extractor or OllamaInvoiceExtractor(
-        base_url=app_settings.ollama_base_url,
-        model=app_settings.ollama_model,
-        timeout_seconds=app_settings.ollama_timeout_seconds,
-    )
+    app.state.invoice_extractor = invoice_extractor or build_invoice_extractor(app_settings)
 
     @app.get("/healthz")
     def health() -> dict[str, str]:

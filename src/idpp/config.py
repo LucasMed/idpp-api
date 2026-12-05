@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     login_nonce_cookie_name: str = "idpp_login_nonce"
     session_ttl_seconds: int = Field(default=28_800, ge=300, le=86_400)
     cookie_samesite: Literal["lax", "strict"] = "lax"
+    invoice_provider: Literal["ollama"] = "ollama"
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "qwen3.5:4b"
     ollama_timeout_seconds: int = Field(default=120, ge=1, le=600)

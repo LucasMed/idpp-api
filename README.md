@@ -95,6 +95,7 @@ Application settings use the `IDPP_` environment-variable prefix and are loaded 
 | `IDPP_COOKIE_SAMESITE` | No | `lax` | Session-cookie policy: `lax` or `strict`. |
 | `IDPP_SESSION_COOKIE_NAME` | No | `idpp_session` | Name of the authenticated session cookie. |
 | `IDPP_LOGIN_NONCE_COOKIE_NAME` | No | `idpp_login_nonce` | Name of the pre-login CSRF nonce cookie. |
+| `IDPP_INVOICE_PROVIDER` | No | `ollama` | Invoice extraction provider selection. Only `ollama` is supported today; an unknown value fails at startup. |
 | `IDPP_OLLAMA_BASE_URL` | No | `http://localhost:11434` | Local Ollama HTTP endpoint; only loopback hosts are accepted, and redirects are rejected. |
 | `IDPP_OLLAMA_MODEL` | No | `qwen3.5:4b` | Ollama model used to propose structured invoice fields. |
 | `IDPP_OLLAMA_TIMEOUT_SECONDS` | No | `120` | Maximum wait for one structured extraction request; accepted range is 1–600 seconds. |
