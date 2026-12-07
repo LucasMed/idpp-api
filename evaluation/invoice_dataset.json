@@ -1,0 +1,49 @@
+{
+  "version": "idpp-invoice-eval-v1",
+  "cases": [
+    {
+      "id": "native-text-invoice",
+      "route": "pdf_text",
+      "file": "tests/fixtures/documents/synthetic-invoice.pdf",
+      "expected_fields": {
+        "invoice_type": "A",
+        "invoice_number": "00003-00001234",
+        "issuer_name": "SERVICIOS DEL SUR SRL",
+        "issuer_tax_id": "30-71234567-8",
+        "issue_date": "14/10/2026",
+        "currency": "ARS",
+        "subtotal": "1000000.00",
+        "tax_total": "210000.00",
+        "total": "1210000.00"
+      }
+    },
+    {
+      "id": "scanned-pdf-invoice",
+      "route": "ocr",
+      "file": "tests/fixtures/documents/synthetic-scanned-invoice.pdf",
+      "expected_fields": {
+        "invoice_type": "A",
+        "issuer_name": "SERVICIOS DEL SUR SRL",
+        "issuer_tax_id": "30-71234567-8",
+        "currency": "ARS",
+        "subtotal": "1000000.00",
+        "tax_total": "210000.00",
+        "total": "1210000.00"
+      }
+    },
+    {
+      "id": "scanned-image-invoice",
+      "route": "ocr",
+      "file": "tests/fixtures/documents/synthetic-invoice.png",
+      "expected_fields": {
+        "invoice_type": "A",
+        "issuer_name": "SERVICIOS DEL SUR SRL",
+        "issuer_tax_id": "30-71234567-8",
+        "currency": "ARS",
+        "subtotal": "1000000.00",
+        "tax_total": "210000.00",
+        "total": "1210000.00"
+      }
+    }
+  ]
+}

@@ -16,6 +16,7 @@ from fastapi import (
     UploadFile,
     status,
 )
+from fastapi.responses import HTMLResponse
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
 
@@ -37,10 +38,11 @@ from idpp.invoice_extraction import (
     invoice_extraction_payload,
 )
 from idpp.invoice_validation import FieldSource, validation_payload
-from idpp.models import AuthSession, ProcessingRun, User
+from idpp.models import AuthSession, Document, ProcessingRun, User
 from idpp.provider_factory import build_invoice_extractor
 from idpp.schemas import (
     InvoiceCorrectionInput,
+    InvoiceCorrectionsInput,
     LoginInput,
     UserCreateInput,
     UserUpdateInput,
@@ -72,10 +74,12 @@ from idpp.users import (
 from idpp.validation_store import (
     ValidationPersistenceError,
     correct_invoice_field,
+    correct_invoice_fields,
     load_validation,
     verify_manifest,
     verify_validation_snapshot,
 )
+from idpp.web import APP_HTML
 
 
 def create_app(
@@ -93,6 +97,10 @@ def create_app(
     app.state.document_storage = LocalFilesystemDocumentStore(app_settings.storage_root)
     app.state.document_extractor = document_extractor or DocumentExtractor()
     app.state.invoice_extractor = invoice_extractor or build_invoice_extractor(app_settings)
+
+    @app.get("/", response_class=HTMLResponse)
+    def invoice_review_page() -> HTMLResponse:
+        return HTMLResponse(APP_HTML)
 
     @app.get("/healthz")
     def health() -> dict[str, str]:
@@ -301,6 +309,94 @@ def create_app(
             "validation": validation_payload(validation),
             "validation_sha256": correction.validation_sha256,
             "manifest_sha256": correction.manifest_sha256,
+        }
+
+    @app.post(
+        "/processing-runs/{run_id}/corrections/batch",
+        status_code=status.HTTP_201_CREATED,
+    )
+    def correct_invoice_fields_endpoint(
+        run_id: UUID,
+        payload: InvoiceCorrectionsInput,
+        actor: CurrentActor,
+        _csrf: Annotated[None, Depends(require_csrf)],
+        db: DbSession,
+    ) -> dict[str, object]:
+        run = db.get(ProcessingRun, run_id)
+        if run is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Processing run not found.",
+            )
+        try:
+            correction = correct_invoice_fields(
+                db,
+                parent_run=run,
+                corrections=tuple(
+                    (item.field, item.value, FieldSource(item.source))
+                    for item in payload.corrections
+                ),
+                actor=actor,
+            )
+        except LookupError as error:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Validation results were not found for this run.",
+            ) from error
+        except ValueError as error:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=str(error),
+            ) from error
+        except ValidationPersistenceError as error:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Validation results could not be stored.",
+            ) from error
+
+        validation = load_validation(db, correction.id)
+        return {
+            "processing_run_id": str(correction.id),
+            "parent_run_id": str(correction.parent_run_id) if correction.parent_run_id else None,
+            "document_id": str(correction.document_id),
+            "run_number": correction.run_number,
+            "status": correction.status.value,
+            "validation": validation_payload(validation),
+            "validation_sha256": correction.validation_sha256,
+            "manifest_sha256": correction.manifest_sha256,
+        }
+
+    @app.get("/processing-runs/{run_id}")
+    def get_processing_run(
+        run_id: UUID,
+        actor: CurrentActor,
+        db: DbSession,
+    ) -> dict[str, object]:
+        run = db.get(ProcessingRun, run_id)
+        if run is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Processing run not found.",
+            )
+        document = db.get(Document, run.document_id)
+        try:
+            validation = load_validation(db, run.id)
+        except LookupError as error:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Validation results were not found for this run.",
+            ) from error
+        return {
+            "processing_run_id": str(run.id),
+            "document_id": str(run.document_id),
+            "parent_run_id": str(run.parent_run_id) if run.parent_run_id else None,
+            "run_number": run.run_number,
+            "kind": run.kind.value,
+            "status": run.status.value,
+            "original_filename": document.original_filename if document else None,
+            "validation": validation_payload(validation),
+            "validation_sha256": run.validation_sha256,
+            "manifest_sha256": run.manifest_sha256,
         }
 
     @app.get("/processing-runs/{run_id}/verification")
