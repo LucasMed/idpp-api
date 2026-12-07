@@ -11,8 +11,8 @@ description: |-
   Why the explicit Cookie header: the API sets every cookie with the Secure attribute, and Postman does not send Secure cookies over http://localhost. This collection captures cookie values in collection variables and sends them with an explicit Cookie header instead of relying on Postman's cookie jar.
 
   Before running:
-  - Set admin_username and admin_password to an existing administrator account.
-  - Set upload_file to an absolute path of a PDF/PNG/JPEG, or pick the file manually in POST /documents. POST /documents needs a local Ollama instance for structured extraction; otherwise it returns 503 after persisting the run.
+  - Set admin_username and admin_password locally to an existing administrator account; do not commit credentials.
+  - Set upload_file locally to a PDF/PNG/JPEG path, or pick the file manually in POST /documents. POST /documents needs a local Ollama instance for structured extraction; otherwise it returns 503 after persisting the run.
   - After POST /documents saves `processing_run_id`, you can verify the run or submit a human correction from 04 - Processing runs.
   - POST /admin/users returns 409 if postman_reviewer already exists. Change new_username between runs.
 
