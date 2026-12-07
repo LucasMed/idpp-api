@@ -39,6 +39,11 @@ PARTIAL_PAGE_EVIDENCE = "partial_page_evidence"
 MISSING_REQUIRED_FIELDS = "missing_required_fields"
 VALIDATION_FAILED = "validation_failed"
 
+# Deterministic derivations used to suggest missing monetary fields.
+SUGGESTION_TAXABLE_BASE_SUM = "tax_breakdown_taxable_base_sum"
+SUGGESTION_TAX_AMOUNT_SUM = "tax_breakdown_amount_sum"
+SUGGESTION_SUBTOTAL_PLUS_TAX_TOTAL = "subtotal_plus_tax_total"
+
 # Extraction outcomes that already block acceptance before field validation.
 BLOCKING_EXTRACTION_REASONS = frozenset(
     {
@@ -59,6 +64,7 @@ class InvoiceFieldState(StrEnum):
 class FieldSource(StrEnum):
     PROVIDER = "provider"
     HUMAN = "human"
+    DERIVED_ACCEPTED = "derived_accepted"
 
 
 @dataclass(frozen=True)
@@ -325,16 +331,19 @@ def apply_human_correction(
     validation: InvoiceValidation,
     field: InvoiceFieldName,
     value: str,
+    *,
+    source: FieldSource = FieldSource.HUMAN,
 ) -> InvoiceValidation:
-    """Return a new validation with one field replaced by a human value.
+    """Return a new validation with one field replaced by a confirmed value.
 
     The previously extracted value stays untouched in the parent processing
-    run; this only builds the validation for the linked correction run.
+    run; this only builds the validation for the linked correction run. ``source``
+    records whether the reviewer typed the value or accepted a derived suggestion.
     """
 
     original = next((item for item in validation.fields if item.field is field), None)
     evidence_refs = original.evidence_refs if original is not None else ()
-    corrected = validate_field_value(field, value, evidence_refs, source=FieldSource.HUMAN)
+    corrected = validate_field_value(field, value, evidence_refs, source=source)
     if corrected.state is InvoiceFieldState.NOT_FOUND:
         raise ValueError("A corrected field value is required.")
 
@@ -349,16 +358,71 @@ def apply_human_correction(
     )
 
 
+def derive_field_suggestions(
+    validation: InvoiceValidation,
+) -> dict[InvoiceFieldName, dict[str, object]]:
+    """Suggest values for missing monetary fields from accepted evidence.
+
+    Suggestions are deterministic and advisory. They are derived only from the
+    arithmetic identity between the header totals and an accepted tax breakdown,
+    are never persisted, and never change the validation outcome on their own.
+    """
+    fields = {item.field: item for item in validation.fields}
+    suggestions: dict[InvoiceFieldName, dict[str, object]] = {}
+
+    def is_missing(name: InvoiceFieldName) -> bool:
+        item = fields.get(name)
+        return item is None or item.state is InvoiceFieldState.NOT_FOUND
+
+    accepted_taxes = [tax for tax in validation.taxes if tax.state is InvoiceFieldState.ACCEPTED]
+    taxes_are_usable = bool(accepted_taxes) and len(accepted_taxes) == len(validation.taxes)
+    if taxes_are_usable:
+        based_on = [f"tax:{tax.tax_index}" for tax in accepted_taxes]
+        evidence_refs = _dedupe_refs([ref for tax in accepted_taxes for ref in tax.evidence_refs])
+        if is_missing(InvoiceFieldName.SUBTOTAL) and all(
+            tax.taxable_base is not None for tax in accepted_taxes
+        ):
+            subtotal = sum((Decimal(tax.taxable_base) for tax in accepted_taxes), Decimal("0.00"))
+            suggestions[InvoiceFieldName.SUBTOTAL] = _field_suggestion(
+                subtotal, SUGGESTION_TAXABLE_BASE_SUM, based_on, evidence_refs
+            )
+        if is_missing(InvoiceFieldName.TAX_TOTAL) and all(
+            tax.validated_amount is not None for tax in accepted_taxes
+        ):
+            tax_total = sum(
+                (Decimal(tax.validated_amount) for tax in accepted_taxes),
+                Decimal("0.00"),
+            )
+            suggestions[InvoiceFieldName.TAX_TOTAL] = _field_suggestion(
+                tax_total, SUGGESTION_TAX_AMOUNT_SUM, based_on, evidence_refs
+            )
+
+    if is_missing(InvoiceFieldName.TOTAL):
+        subtotal = _resolved_amount(fields, suggestions, InvoiceFieldName.SUBTOTAL)
+        tax_total = _resolved_amount(fields, suggestions, InvoiceFieldName.TAX_TOTAL)
+        if subtotal is not None and tax_total is not None:
+            evidence_refs = _dedupe_refs(
+                _resolved_evidence(fields, suggestions, InvoiceFieldName.SUBTOTAL)
+                + _resolved_evidence(fields, suggestions, InvoiceFieldName.TAX_TOTAL)
+            )
+            suggestions[InvoiceFieldName.TOTAL] = _field_suggestion(
+                subtotal + tax_total,
+                SUGGESTION_SUBTOTAL_PLUS_TAX_TOTAL,
+                ["subtotal", "tax_total"],
+                evidence_refs,
+            )
+
+    return suggestions
+
+
 def validation_payload(validation: InvoiceValidation) -> dict[str, object]:
+    suggestions = derive_field_suggestions(validation)
     return {
         "outcome": validation.outcome.value,
         "reason_code": validation.issue_reason_code,
         "required_fields": sorted(field.value for field in REQUIRED_INVOICE_FIELDS),
         "missing_fields": [
-            {
-                "field": item.field.value,
-                "required": item.field in REQUIRED_INVOICE_FIELDS,
-            }
+            _missing_field_payload(item, suggestions.get(item.field))
             for item in validation.fields
             if item.state is InvoiceFieldState.NOT_FOUND
         ],
@@ -400,6 +464,69 @@ def validation_payload(validation: InvoiceValidation) -> dict[str, object]:
             for item in validation.taxes
         ],
     }
+
+
+def _missing_field_payload(
+    item: ValidatedInvoiceField,
+    suggestion: dict[str, object] | None,
+) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "field": item.field.value,
+        "required": item.field in REQUIRED_INVOICE_FIELDS,
+    }
+    if suggestion is not None:
+        payload["suggestion"] = suggestion
+    return payload
+
+
+def _field_suggestion(
+    value: Decimal,
+    basis: str,
+    based_on: list[str],
+    evidence_refs: list[str],
+) -> dict[str, object]:
+    return {
+        "value": canonical_amount(value),
+        "basis": basis,
+        "based_on": based_on,
+        "evidence_refs": evidence_refs,
+    }
+
+
+def _resolved_amount(
+    fields: dict[InvoiceFieldName, ValidatedInvoiceField],
+    suggestions: dict[InvoiceFieldName, dict[str, object]],
+    name: InvoiceFieldName,
+) -> Decimal | None:
+    item = fields.get(name)
+    if (
+        item is not None
+        and item.state is InvoiceFieldState.ACCEPTED
+        and item.validated_value is not None
+    ):
+        return Decimal(item.validated_value)
+    suggestion = suggestions.get(name)
+    if suggestion is not None and suggestion["value"] is not None:
+        return Decimal(str(suggestion["value"]))
+    return None
+
+
+def _resolved_evidence(
+    fields: dict[InvoiceFieldName, ValidatedInvoiceField],
+    suggestions: dict[InvoiceFieldName, dict[str, object]],
+    name: InvoiceFieldName,
+) -> list[str]:
+    item = fields.get(name)
+    if item is not None and item.state is InvoiceFieldState.ACCEPTED:
+        return list(item.evidence_refs)
+    suggestion = suggestions.get(name)
+    if suggestion is not None:
+        return list(suggestion["evidence_refs"])
+    return []
+
+
+def _dedupe_refs(refs: list[str]) -> list[str]:
+    return list(dict.fromkeys(refs))
 
 
 def _accepted_field(

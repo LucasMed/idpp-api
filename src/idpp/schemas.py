@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from idpp.invoice_extraction import InvoiceFieldName
@@ -42,3 +44,4 @@ class UserUpdateInput(StrictInput):
 class InvoiceCorrectionInput(StrictInput):
     field: InvoiceFieldName
     value: str = Field(min_length=1, max_length=500)
+    source: Literal["human", "derived_accepted"] = "human"

@@ -351,7 +351,7 @@ class ExtractedField(Base):
             name="ck_extracted_fields_state",
         ),
         CheckConstraint(
-            "source IN ('provider', 'human')",
+            "source IN ('provider', 'human', 'derived_accepted')",
             name="ck_extracted_fields_source",
         ),
         Index(

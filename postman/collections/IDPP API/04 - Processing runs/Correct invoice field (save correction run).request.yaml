@@ -12,7 +12,8 @@ body:
   content: |-
     {
       "field": "{{correction_field}}",
-      "value": "{{correction_value}}"
+      "value": "{{correction_value}}",
+      "source": "{{correction_source}}"
     }
 scripts:
   - type: afterResponse
@@ -27,6 +28,12 @@ scripts:
           pm.expect(body.parent_run_id).to.be.a('string');
           pm.expect(body.status).to.be.oneOf(['completed', 'needs_review']);
           pm.expect(body.validation_sha256).to.be.a('string');
+        });
+        pm.test('records the correction source', function () {
+          var corrected = body.validation.fields.find(function (field) {
+            return field.field === pm.collectionVariables.get('correction_field');
+          });
+          pm.expect(corrected.source).to.eql(pm.collectionVariables.get('correction_source'));
         });
       }
     language: text/javascript

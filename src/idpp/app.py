@@ -36,7 +36,7 @@ from idpp.invoice_extraction import (
     InvoiceExtractor,
     invoice_extraction_payload,
 )
-from idpp.invoice_validation import validation_payload
+from idpp.invoice_validation import FieldSource, validation_payload
 from idpp.models import AuthSession, ProcessingRun, User
 from idpp.provider_factory import build_invoice_extractor
 from idpp.schemas import (
@@ -273,6 +273,7 @@ def create_app(
                 field=payload.field,
                 value=payload.value,
                 actor=actor,
+                source=FieldSource(payload.source),
             )
         except LookupError as error:
             raise HTTPException(

@@ -607,7 +607,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\\n  \\\"field\\\": \\\"{{correction_field}}\\\",\\n  \\\"value\\\": \\\"{{correction_value}}\\\"\\n}",
+              "raw": "{\\n  \\\"field\\\": \\\"{{correction_field}}\\\",\\n  \\\"value\\\": \\\"{{correction_value}}\\\",\\n  \\\"source\\\": \\\"{{correction_source}}\\\"\\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -715,6 +715,11 @@
     {
       "key": "correction_value",
       "value": "REPLACE_WITH_CORRECTION_VALUE",
+      "type": "string"
+    },
+    {
+      "key": "correction_source",
+      "value": "human",
       "type": "string"
     },
     {

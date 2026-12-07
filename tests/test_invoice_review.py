@@ -162,6 +162,48 @@ def test_human_correction_creates_versioned_run_and_audit(engine, tmp_path) -> N
     client.close()
 
 
+def test_derived_correction_records_source_and_rejects_unknown_source(engine, tmp_path) -> None:
+    create_test_user(engine, "derived-reviewer", role=UserRole.REVIEWER)
+    client = upload_client(
+        engine,
+        tmp_path / "derived-documents",
+        invoice_extractor=_candidate(missing=InvoiceFieldName.SUBTOTAL),
+    )
+    login(client, "derived-reviewer")
+    parent = _upload(client)
+
+    rejected = client.post(
+        f"/processing-runs/{parent['processing_run_id']}/corrections",
+        json={"field": "subtotal", "value": "100.00", "source": "made_up"},
+        headers=csrf_headers(client),
+    )
+    assert rejected.status_code == 422
+
+    response = client.post(
+        f"/processing-runs/{parent['processing_run_id']}/corrections",
+        json={"field": "subtotal", "value": "100.00", "source": "derived_accepted"},
+        headers=csrf_headers(client),
+    )
+
+    assert response.status_code == 201
+    correction = response.json()
+    corrected_fields = {field["field"]: field for field in correction["validation"]["fields"]}
+    assert corrected_fields["subtotal"]["source"] == "derived_accepted"
+    assert corrected_fields["subtotal"]["state"] == "accepted"
+
+    with Session(engine) as session:
+        correction_run = session.get(ProcessingRun, UUID(correction["processing_run_id"]))
+        audit = session.scalar(
+            select(AuditEvent).where(
+                AuditEvent.event_type == "invoice_field_corrected",
+                AuditEvent.target_id == correction_run.id,
+            )
+        )
+        assert audit is not None
+        assert audit.details["source"] == "derived_accepted"
+    client.close()
+
+
 def test_verification_detects_tampered_validation(engine, tmp_path) -> None:
     create_test_user(engine, "tamper-reviewer", role=UserRole.REVIEWER)
     client = upload_client(

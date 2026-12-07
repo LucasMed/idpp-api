@@ -200,10 +200,15 @@ def correct_invoice_field(
     field: InvoiceFieldName,
     value: str,
     actor: AuthenticatedActor,
+    source: FieldSource = FieldSource.HUMAN,
 ) -> ProcessingRun:
-    """Create a linked human-correction run and preserve the parent run."""
+    """Create a linked human-correction run and preserve the parent run.
+
+    ``source`` records whether the reviewer typed the value or confirmed a
+    deterministic suggestion derived from accepted evidence.
+    """
     parent_validation = load_validation(session, parent_run.id)
-    validation = apply_human_correction(parent_validation, field, value)
+    validation = apply_human_correction(parent_validation, field, value, source=source)
 
     next_number = (
         session.scalar(
@@ -237,6 +242,7 @@ def correct_invoice_field(
             "parent_run_id": str(parent_run.id),
             "run_number": run.run_number,
             "field": field.value,
+            "source": source.value,
             "previous_state": previous.state.value if previous is not None else None,
             "resulting_status": run.status.value,
             "validation_sha256": run.validation_sha256,

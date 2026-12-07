@@ -239,6 +239,76 @@ def test_validate_invoice_result_passes_through_blocking_extraction_reason() -> 
     assert validation.issue_reason_code == "provider_unavailable"
 
 
+def test_validation_payload_suggests_missing_money_fields_from_tax_breakdown() -> None:
+    taxes = [
+        TaxBreakdownProposal(
+            tax_label="IVA 21%",
+            taxable_base="1.000.000,00",
+            rate="21%",
+            amount="210.000,00",
+            evidence_refs=["p1:e20", "p1:e21"],
+        )
+    ]
+
+    payload = validation_payload(validate_invoice_result(_result({}, taxes=taxes)))
+
+    suggestions = {item["field"]: item.get("suggestion") for item in payload["missing_fields"]}
+    assert suggestions["subtotal"] == {
+        "value": "1000000.00",
+        "basis": "tax_breakdown_taxable_base_sum",
+        "based_on": ["tax:0"],
+        "evidence_refs": ["p1:e20", "p1:e21"],
+    }
+    assert suggestions["tax_total"] == {
+        "value": "210000.00",
+        "basis": "tax_breakdown_amount_sum",
+        "based_on": ["tax:0"],
+        "evidence_refs": ["p1:e20", "p1:e21"],
+    }
+    assert suggestions["total"] == {
+        "value": "1210000.00",
+        "basis": "subtotal_plus_tax_total",
+        "based_on": ["subtotal", "tax_total"],
+        "evidence_refs": ["p1:e20", "p1:e21"],
+    }
+    assert suggestions["issuer_name"] is None
+    assert suggestions["issuer_tax_id"] is None
+    assert suggestions["issue_date"] is None
+
+
+def test_validation_payload_withholds_suggestions_when_tax_needs_review() -> None:
+    taxes = [
+        TaxBreakdownProposal(
+            tax_label="IVA 21%",
+            taxable_base="1.000.000,00",
+            rate="21%",
+            amount="no-es-un-monto",
+            evidence_refs=["p1:e20"],
+        )
+    ]
+
+    payload = validation_payload(validate_invoice_result(_result({}, taxes=taxes)))
+
+    assert all("suggestion" not in item for item in payload["missing_fields"])
+
+
+def test_apply_human_correction_can_record_derived_source() -> None:
+    fields = dict(BASE_FIELDS)
+    del fields[InvoiceFieldName.SUBTOTAL]
+    validation = validate_invoice_result(_result(fields))
+
+    corrected = apply_human_correction(
+        validation,
+        InvoiceFieldName.SUBTOTAL,
+        "100.00",
+        source=FieldSource.DERIVED_ACCEPTED,
+    )
+
+    field = next(item for item in corrected.fields if item.field is InvoiceFieldName.SUBTOTAL)
+    assert field.state is InvoiceFieldState.ACCEPTED
+    assert field.source is FieldSource.DERIVED_ACCEPTED
+
+
 def test_apply_human_correction_updates_state_and_source() -> None:
     fields = dict(BASE_FIELDS)
     del fields[InvoiceFieldName.ISSUER_TAX_ID]

@@ -37,4 +37,5 @@ variables:
   processing_run_id: ""
   correction_field: issuer_tax_id
   correction_value: REPLACE_WITH_CORRECTION_VALUE
+  correction_source: human
   correction_run_id: ""
