@@ -42,6 +42,7 @@ from idpp.models import AuthSession, Document, ProcessingRun, User
 from idpp.provider_factory import build_invoice_extractor
 from idpp.schemas import (
     InvoiceCorrectionInput,
+    InvoiceCorrectionsInput,
     LoginInput,
     UserCreateInput,
     UserUpdateInput,
@@ -73,6 +74,7 @@ from idpp.users import (
 from idpp.validation_store import (
     ValidationPersistenceError,
     correct_invoice_field,
+    correct_invoice_fields,
     load_validation,
     verify_manifest,
     verify_validation_snapshot,
@@ -301,6 +303,61 @@ def create_app(
         return {
             "processing_run_id": str(correction.id),
             "parent_run_id": (str(correction.parent_run_id) if correction.parent_run_id else None),
+            "document_id": str(correction.document_id),
+            "run_number": correction.run_number,
+            "status": correction.status.value,
+            "validation": validation_payload(validation),
+            "validation_sha256": correction.validation_sha256,
+            "manifest_sha256": correction.manifest_sha256,
+        }
+
+    @app.post(
+        "/processing-runs/{run_id}/corrections/batch",
+        status_code=status.HTTP_201_CREATED,
+    )
+    def correct_invoice_fields_endpoint(
+        run_id: UUID,
+        payload: InvoiceCorrectionsInput,
+        actor: CurrentActor,
+        _csrf: Annotated[None, Depends(require_csrf)],
+        db: DbSession,
+    ) -> dict[str, object]:
+        run = db.get(ProcessingRun, run_id)
+        if run is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Processing run not found.",
+            )
+        try:
+            correction = correct_invoice_fields(
+                db,
+                parent_run=run,
+                corrections=tuple(
+                    (item.field, item.value, FieldSource(item.source))
+                    for item in payload.corrections
+                ),
+                actor=actor,
+            )
+        except LookupError as error:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Validation results were not found for this run.",
+            ) from error
+        except ValueError as error:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=str(error),
+            ) from error
+        except ValidationPersistenceError as error:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Validation results could not be stored.",
+            ) from error
+
+        validation = load_validation(db, correction.id)
+        return {
+            "processing_run_id": str(correction.id),
+            "parent_run_id": str(correction.parent_run_id) if correction.parent_run_id else None,
             "document_id": str(correction.document_id),
             "run_number": correction.run_number,
             "status": correction.status.value,

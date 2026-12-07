@@ -20,6 +20,8 @@ def test_browser_page_exposes_invoice_workflow(client: TestClient) -> None:
     assert 'id="upload-form"' in response.text
     assert 'id="status-form"' in response.text
     assert "Save corrections" in response.text
+    assert "Confirm corrections" in response.text
+    assert "Future date" in response.text
 
 
 def test_authenticated_browser_workflow_can_load_and_correct_run(
@@ -57,3 +59,38 @@ def test_authenticated_browser_workflow_can_load_and_correct_run(
         and field["source"] == "human"
         for field in correction.json()["validation"]["fields"]
     )
+
+
+def test_confirmed_corrections_share_one_versioned_run(
+    client: TestClient,
+    engine: Engine,
+) -> None:
+    user: User = create_test_user(engine, "batch-reviewer")
+    login(client, user.username)
+
+    upload = client.post(
+        "/documents",
+        files={"file": ("invoice.pdf", FIXTURE.read_bytes(), "application/pdf")},
+        headers=csrf_headers(client),
+    )
+    run_id = upload.json()["processing_run_id"]
+
+    correction = client.post(
+        f"/processing-runs/{run_id}/corrections/batch",
+        json={
+            "corrections": [
+                {"field": "issue_date", "value": "12/12/2023"},
+                {"field": "issuer_name", "value": "Factory"},
+                {"field": "issuer_tax_id", "value": "20322332007"},
+            ]
+        },
+        headers=csrf_headers(client),
+    )
+
+    assert correction.status_code == 201
+    body = correction.json()
+    assert body["parent_run_id"] == run_id
+    fields = {field["field"]: field for field in body["validation"]["fields"]}
+    assert fields["issue_date"]["source"] == "human"
+    assert fields["issuer_name"]["source"] == "human"
+    assert fields["issuer_tax_id"]["source"] == "human"

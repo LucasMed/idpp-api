@@ -55,7 +55,10 @@ APP_HTML = """<!doctype html>
       const refreshCsrf = async () => {
         csrfToken = (await api("/auth/csrf")).csrf_token;
       };
+      let pendingCorrections = [];
+      let currentRun = null;
       const renderRun = (run) => {
+        currentRun = run;
         const fields = (run.validation.fields || []).map((field) => `
           <tr>
             <td>${escapeHtml(field.field)}</td>
@@ -74,19 +77,52 @@ APP_HTML = """<!doctype html>
           <button id="save-correction" type="button">Save corrections</button>`;
         document.querySelector("#save-correction").addEventListener("click", async () => {
           try {
-            for (const input of document.querySelectorAll("[data-field]")) {
-              if (!input.value.trim()) continue;
-              await api(`/processing-runs/${encodeURIComponent(run.processing_run_id)}/corrections`, {
-                method: "POST",
-                headers: {"Content-Type": "application/json", "X-CSRF-Token": csrfToken},
-                body: JSON.stringify({field: input.dataset.field, value: input.value})
-              });
-            }
-            await refreshCsrf();
-            await loadRun(run.processing_run_id);
-            message("Corrections saved.");
+            pendingCorrections = [...document.querySelectorAll("[data-field]")]
+              .filter((input) => input.value.trim())
+              .map((input) => ({field: input.dataset.field, value: input.value.trim()}));
+            if (!pendingCorrections.length) throw new Error("Enter at least one correction.");
+            showCorrectionPreview();
           } catch (error) { message(error.message); }
         });
+      };
+      const showCorrectionPreview = () => {
+        const today = new Date();
+        const warnings = pendingCorrections.map((correction) => {
+          let warning = "";
+          if (correction.field === "issue_date") {
+            const parts = correction.value.split("/");
+            if (parts.length === 3) {
+              const candidate = new Date(Number(parts[2]), Number(parts[1]) - 1, Number(parts[0]));
+              if (candidate > today) warning = "Future date";
+            }
+          }
+          return `<tr><td>${escapeHtml(correction.field)}</td><td>${escapeHtml(correction.value)}</td><td class="${warning ? "needs_review" : "accepted"}">${escapeHtml(warning || "Ready to confirm")}</td></tr>`;
+        }).join("");
+        document.querySelector("#result").innerHTML += `
+          <section id="correction-preview"><h3>Review corrections</h3>
+          <p>These values have not been saved yet. Check them before confirming.</p>
+          <table><thead><tr><th>Field</th><th>Entered value</th><th>Check</th></tr></thead><tbody>${warnings}</tbody></table>
+          <button id="edit-corrections" type="button">Edit corrections</button>
+          <button id="confirm-corrections" type="button">Confirm corrections</button></section>`;
+        document.querySelector("#save-correction").disabled = true;
+        document.querySelector("#edit-corrections").addEventListener("click", () => {
+          document.querySelector("#correction-preview").remove();
+          document.querySelector("#save-correction").disabled = false;
+        });
+        document.querySelector("#confirm-corrections").addEventListener("click", confirmCorrections);
+      };
+      const confirmCorrections = async () => {
+        try {
+          const result = await api(`/processing-runs/${encodeURIComponent(currentRun.processing_run_id)}/corrections/batch`, {
+            method: "POST",
+            headers: {"Content-Type": "application/json", "X-CSRF-Token": csrfToken},
+            body: JSON.stringify({corrections: pendingCorrections})
+          });
+          pendingCorrections = [];
+          await refreshCsrf();
+          renderRun(result);
+          message("Corrections confirmed.");
+        } catch (error) { message(error.message); }
       };
       const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (char) =>
         ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[char]));

@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+from collections.abc import Sequence
 from uuid import UUID, uuid4
 
 from sqlalchemy import func, select
@@ -207,8 +208,29 @@ def correct_invoice_field(
     ``source`` records whether the reviewer typed the value or confirmed a
     deterministic suggestion derived from accepted evidence.
     """
+    return correct_invoice_fields(
+        session,
+        parent_run=parent_run,
+        corrections=((field, value, source),),
+        actor=actor,
+    )
+
+
+def correct_invoice_fields(
+    session: Session,
+    *,
+    parent_run: ProcessingRun,
+    corrections: Sequence[tuple[InvoiceFieldName, str, FieldSource]],
+    actor: AuthenticatedActor,
+) -> ProcessingRun:
+    """Create one linked correction run containing all confirmed field values."""
     parent_validation = load_validation(session, parent_run.id)
-    validation = apply_human_correction(parent_validation, field, value, source=source)
+    validation = parent_validation
+    previous_fields = {}
+    for field, value, source in corrections:
+        previous = next((item for item in validation.fields if item.field is field), None)
+        previous_fields[field] = previous
+        validation = apply_human_correction(validation, field, value, source=source)
 
     next_number = (
         session.scalar(
@@ -230,25 +252,26 @@ def correct_invoice_field(
     session.flush()
     persist_validation(session, run, validation)
 
-    previous = next((item for item in parent_validation.fields if item.field is field), None)
-    append_audit_event(
-        session,
-        actor=actor,
-        event_type="invoice_field_corrected",
-        target_type="processing_run",
-        target_id=run.id,
-        details={
-            "document_id": str(parent_run.document_id),
-            "parent_run_id": str(parent_run.id),
-            "run_number": run.run_number,
-            "field": field.value,
-            "source": source.value,
-            "previous_state": previous.state.value if previous is not None else None,
-            "resulting_status": run.status.value,
-            "validation_sha256": run.validation_sha256,
-            "manifest_sha256": run.manifest_sha256,
-        },
-    )
+    for field, _value, source in corrections:
+        previous = previous_fields[field]
+        append_audit_event(
+            session,
+            actor=actor,
+            event_type="invoice_field_corrected",
+            target_type="processing_run",
+            target_id=run.id,
+            details={
+                "document_id": str(parent_run.document_id),
+                "parent_run_id": str(parent_run.id),
+                "run_number": run.run_number,
+                "field": field.value,
+                "source": source.value,
+                "previous_state": previous.state.value if previous is not None else None,
+                "resulting_status": run.status.value,
+                "validation_sha256": run.validation_sha256,
+                "manifest_sha256": run.manifest_sha256,
+            },
+        )
     session.flush()
     return run
 

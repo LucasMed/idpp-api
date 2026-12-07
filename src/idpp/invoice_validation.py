@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, replace
+from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from enum import StrEnum
 
@@ -29,6 +30,7 @@ _CURRENCY_PREFIX = re.compile(r"^(?:ARS|USD|EUR|\$)\s*", re.IGNORECASE)
 # Reason codes recorded per field or tax proposal.
 INVALID_AMOUNT_FORMAT = "invalid_amount_format"
 INVALID_INVOICE_TYPE = "invalid_invoice_type"
+FUTURE_ISSUE_DATE = "future_issue_date"
 AMOUNT_MISMATCH = "amount_mismatch"
 TAX_TOTAL_MISMATCH = "tax_total_mismatch"
 MISSING_REQUIRED_FIELD = "missing_required_field"
@@ -208,6 +210,20 @@ def validate_field_value(
             source=source,
         )
 
+    if field is InvoiceFieldName.ISSUE_DATE:
+        parsed_date = _parse_invoice_date(text)
+        if parsed_date is not None and parsed_date > date.today():
+            return ValidatedInvoiceField(
+                field=field,
+                value=text,
+                validated_value=None,
+                state=InvoiceFieldState.NEEDS_REVIEW,
+                reason_code=FUTURE_ISSUE_DATE,
+                evidence_refs=evidence_refs,
+                source=source,
+            )
+        return _accepted_field(field, text, text, evidence_refs, source)
+
     if field in MONEY_FIELDS:
         amount = parse_invoice_amount(text)
         validated = canonical_amount(amount) if amount is not None else None
@@ -224,6 +240,15 @@ def validate_field_value(
         return _accepted_field(field, text, validated, evidence_refs, source)
 
     return _accepted_field(field, text, text, evidence_refs, source)
+
+
+def _parse_invoice_date(value: str) -> date | None:
+    for pattern in ("%d/%m/%Y", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(value, pattern).date()
+        except ValueError:
+            continue
+    return None
 
 
 def validate_tax_proposal(

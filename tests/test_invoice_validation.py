@@ -14,6 +14,7 @@ from idpp.invoice_extraction import (
 )
 from idpp.invoice_validation import (
     AMOUNT_MISMATCH,
+    FUTURE_ISSUE_DATE,
     INVALID_AMOUNT_FORMAT,
     INVALID_INVOICE_TYPE,
     MISSING_REQUIRED_FIELD,
@@ -126,6 +127,13 @@ def test_validate_field_value_flags_invalid_amount_format() -> None:
 
     assert validated.state is InvoiceFieldState.NEEDS_REVIEW
     assert validated.reason_code == INVALID_AMOUNT_FORMAT
+
+
+def test_validate_field_value_rejects_future_issue_date() -> None:
+    validated = validate_field_value(InvoiceFieldName.ISSUE_DATE, "31/12/2999", ())
+
+    assert validated.state is InvoiceFieldState.NEEDS_REVIEW
+    assert validated.reason_code == FUTURE_ISSUE_DATE
 
 
 def test_validate_invoice_result_completes_when_coherent_and_complete() -> None:

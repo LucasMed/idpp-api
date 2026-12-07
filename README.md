@@ -2,7 +2,7 @@
 
 IDPP is an internal accounts-payable platform for receiving invoice documents, managing user access, and building an auditable processing workflow.
 
-> **Current status:** The first vertical delivers local accounts, role-based access, private document intake, per-run page-text extraction with OCR evidence, and an Ollama-backed structured-extraction path. Extractions are now validated deterministically per field, persisted as versioned field/validation rows, and exposed through review, correction, and hash-verification endpoints. Real local inference was verified with a synthetic invoice; production accuracy and evaluation against a bounded dataset remain pending. A browser UI is still planned.
+> **Current status:** The first vertical delivers local accounts, role-based access, private document intake, per-run page-text extraction with OCR evidence, an Ollama-backed structured-extraction path, and a minimal browser review workflow. Extractions are validated deterministically per field, persisted as versioned field/validation rows, and exposed through review, correction, and hash-verification endpoints. Real local inference was verified with a synthetic invoice; production accuracy and evaluation against a bounded dataset remain pending.
 
 ## What is implemented
 
@@ -14,6 +14,7 @@ IDPP is an internal accounts-payable platform for receiving invoice documents, m
 - Pydantic-validated invoice-header and totals proposals through local Ollama using `qwen3.5:4b`.
 - PostgreSQL records for users, sessions, audit events, documents, processing runs, extracted pages, and evidence fragments.
 - Alembic schema migrations and Docker Compose development/test database configurations.
+- Minimal browser workflow for login, invoice upload, processing status, correction preview, and confirmation.
 
 An upload creates a document and processing run, extracts and persists page text/evidence, then asks the configured local Ollama model for structured header and total candidates. Complete evidence with at least one candidate produces a `completed` run; partial page evidence can produce candidates from available pages but ends in `needs_review`. No usable evidence, an empty model response, or an unavailable/invalid provider response also ends in `needs_review`. Each returned candidate cites evidence references resolved to persisted page text or evidence fragments. Candidates are then validated deterministically per field and amount, persisted with an `accepted`, `needs_review`, or `not_found` state, and linked to a canonical validation snapshot. Human corrections create a new versioned processing run that preserves the original extraction. The API does not yet provide document listing/download endpoints.
 
@@ -118,6 +119,8 @@ See `.env.example` for the local-development variables. The test database has a 
 | `POST` | `/auth/logout` | Authenticated + CSRF | Revokes the current session. |
 | `POST` | `/documents` | Authenticated + CSRF | Uploads a document, persists page text/evidence, validates structured invoice candidates, and returns field states with canonical hashes. |
 | `POST` | `/processing-runs/{id}/corrections` | Authenticated + CSRF | Records a reviewer correction as a new versioned processing run while preserving the original extraction. Optional `source` is `human` (default) or `derived_accepted` for a confirmed derived suggestion. |
+| `POST` | `/processing-runs/{id}/corrections/batch` | Authenticated + CSRF | Previews are confirmed by the browser through one request that records multiple field corrections in one linked versioned run. |
+| `GET` | `/processing-runs/{id}` | Authenticated | Returns the current processing status, validation fields, correction version, and canonical hashes. |
 | `GET` | `/processing-runs/{id}/verification` | Authenticated | Recomputes extraction, validation, and manifest digests and reports whether each snapshot matches. |
 | `GET` | `/admin/users` | Administrator | Lists user accounts. |
 | `POST` | `/admin/users` | Administrator | Creates a user account. |
