@@ -19,10 +19,12 @@ from idpp.invoice_validation import (
     MISSING_REQUIRED_FIELD,
     MISSING_REQUIRED_FIELDS,
     NO_INVOICE_CANDIDATES,
+    PARTIAL_PAGE_EVIDENCE,
     TAX_TOTAL_MISMATCH,
     VALIDATION_FAILED,
     FieldSource,
     InvoiceFieldState,
+    InvoiceValidation,
     apply_human_correction,
     canonical_amount,
     parse_invoice_amount,
@@ -321,6 +323,23 @@ def test_apply_human_correction_updates_state_and_source() -> None:
     assert field.state is InvoiceFieldState.ACCEPTED
     assert field.validated_value == "30-99999999-9"
     assert field.source is FieldSource.HUMAN
+
+
+@pytest.mark.parametrize("reason_code", [PARTIAL_PAGE_EVIDENCE, NO_INVOICE_CANDIDATES])
+def test_apply_human_correction_preserves_document_level_reason(reason_code: str) -> None:
+    fields = dict(BASE_FIELDS)
+    del fields[InvoiceFieldName.ISSUER_TAX_ID]
+    extracted = validate_invoice_result(_result(fields))
+    parent = InvoiceValidation(
+        fields=extracted.fields,
+        taxes=extracted.taxes,
+        issue_reason_code=reason_code,
+    )
+
+    corrected = apply_human_correction(parent, InvoiceFieldName.ISSUER_TAX_ID, "30-99999999-9")
+
+    assert corrected.issue_reason_code == reason_code
+    assert corrected.outcome is ExtractionOutcome.NEEDS_REVIEW
 
 
 def test_apply_human_correction_requires_a_value() -> None:

@@ -54,6 +54,12 @@ BLOCKING_EXTRACTION_REASONS = frozenset(
     }
 )
 
+# Document-level reasons describe the source extraction, not any one field, so
+# confirming a single field value cannot resolve them. They survive corrections.
+CORRECTION_PRESERVED_REASONS = frozenset(
+    {NO_INVOICE_CANDIDATES, PARTIAL_PAGE_EVIDENCE, *BLOCKING_EXTRACTION_REASONS}
+)
+
 
 class InvoiceFieldState(StrEnum):
     ACCEPTED = "accepted"
@@ -350,12 +356,19 @@ def apply_human_correction(
     fields = [item for item in validation.fields if item.field is not field]
     fields.append(corrected)
     fields.sort(key=lambda item: item.field.value)
-    return finalize_validation(
+    finalized = finalize_validation(
         fields,
         list(validation.taxes),
         partial=False,
         has_candidates=True,
     )
+    if validation.issue_reason_code in CORRECTION_PRESERVED_REASONS:
+        return InvoiceValidation(
+            fields=finalized.fields,
+            taxes=finalized.taxes,
+            issue_reason_code=validation.issue_reason_code,
+        )
+    return finalized
 
 
 def derive_field_suggestions(
