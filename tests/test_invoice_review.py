@@ -72,6 +72,7 @@ def test_upload_persists_per_field_validation_and_hashes(engine, tmp_path) -> No
     assert fields["issuer_tax_id"]["state"] == "not_found"
     assert fields["issuer_name"]["state"] == "accepted"
     assert fields["total"]["validated_value"] == "121.00"
+    assert result["validation"]["missing_fields"] == [{"field": "issuer_tax_id", "required": True}]
     assert result["validation_sha256"]
     assert result["manifest_sha256"]
 

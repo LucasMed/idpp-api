@@ -353,9 +353,28 @@ def validation_payload(validation: InvoiceValidation) -> dict[str, object]:
     return {
         "outcome": validation.outcome.value,
         "reason_code": validation.issue_reason_code,
+        "required_fields": sorted(field.value for field in REQUIRED_INVOICE_FIELDS),
+        "missing_fields": [
+            {
+                "field": item.field.value,
+                "required": item.field in REQUIRED_INVOICE_FIELDS,
+            }
+            for item in validation.fields
+            if item.state is InvoiceFieldState.NOT_FOUND
+        ],
+        "needs_review_fields": [
+            {
+                "field": item.field.value,
+                "required": item.field in REQUIRED_INVOICE_FIELDS,
+                "reason_code": item.reason_code,
+            }
+            for item in validation.fields
+            if item.state is InvoiceFieldState.NEEDS_REVIEW
+        ],
         "fields": [
             {
                 "field": item.field.value,
+                "required": item.field in REQUIRED_INVOICE_FIELDS,
                 "value": item.value,
                 "validated_value": item.validated_value,
                 "state": item.state.value,

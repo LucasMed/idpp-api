@@ -28,6 +28,7 @@ from idpp.invoice_validation import (
     parse_invoice_amount,
     validate_field_value,
     validate_invoice_result,
+    validation_payload,
 )
 
 BASE_FIELDS: dict[InvoiceFieldName, str] = {
@@ -146,6 +147,42 @@ def test_validate_invoice_result_reports_missing_required_fields() -> None:
     )
     assert missing.state is InvoiceFieldState.NOT_FOUND
     assert missing.reason_code == MISSING_REQUIRED_FIELD
+
+
+def test_validation_payload_summarizes_missing_and_required_fields() -> None:
+    fields = dict(BASE_FIELDS)
+    del fields[InvoiceFieldName.ISSUER_TAX_ID]
+    fields[InvoiceFieldName.CURRENCY] = "ARS"
+
+    payload = validation_payload(validate_invoice_result(_result(fields)))
+
+    assert payload["required_fields"] == [
+        "issue_date",
+        "issuer_name",
+        "issuer_tax_id",
+        "subtotal",
+        "tax_total",
+        "total",
+    ]
+    assert payload["missing_fields"] == [{"field": "issuer_tax_id", "required": True}]
+    assert payload["needs_review_fields"] == []
+    field_states = {field["field"]: field for field in payload["fields"]}
+    assert field_states["issuer_tax_id"]["required"] is True
+    assert field_states["issuer_tax_id"]["state"] == "not_found"
+    assert field_states["issuer_name"]["required"] is True
+    assert field_states["currency"]["required"] is False
+
+
+def test_validation_payload_lists_fields_obtained_but_needing_review() -> None:
+    fields = dict(BASE_FIELDS)
+    fields[InvoiceFieldName.TOTAL] = "130.00"
+
+    payload = validation_payload(validate_invoice_result(_result(fields)))
+
+    review_fields = {item["field"]: item for item in payload["needs_review_fields"]}
+    assert review_fields["total"]["reason_code"] == AMOUNT_MISMATCH
+    assert review_fields["total"]["required"] is True
+    assert payload["missing_fields"] == []
 
 
 def test_validate_invoice_result_flags_incoherent_amounts() -> None:
