@@ -1,0 +1,76 @@
+$kind: http-request
+url: "{{base_url}}/auth/login"
+method: POST
+headers:
+  Accept: application/json
+  Content-Type: application/json
+  X-CSRF-Token: "{{login_csrf_token}}"
+  Cookie: idpp_login_nonce={{login_nonce}}
+body:
+  type: json
+  content: |-
+    {
+      "username": "{{admin_username}}",
+      "password": "{{admin_password}}"
+    }
+scripts:
+  - type: beforeRequest
+    code: |-
+      // Refresh the pre-login CSRF token and nonce cookie so this request also works when run alone.
+      pm.sendRequest({
+        url: pm.collectionVariables.get('base_url') + '/auth/login-csrf',
+        method: 'GET',
+        header: { Accept: 'application/json' }
+      }, function (error, response) {
+        if (error || !response) {
+          console.error('Could not fetch /auth/login-csrf: ' + error);
+          return;
+        }
+        try {
+          var token = response.json().csrf_token;
+          if (token) pm.collectionVariables.set('login_csrf_token', token);
+        } catch (e) {
+          console.error('Invalid /auth/login-csrf JSON body');
+        }
+        var raw = response.headers.get('Set-Cookie') || '';
+        var match = raw.match(/idpp_login_nonce=([^;]+)/);
+        if (match) pm.collectionVariables.set('login_nonce', match[1]);
+      });
+    language: text/javascript
+  - type: afterResponse
+    code: |-
+      pm.test('200 OK', function () {
+        pm.response.to.have.status(200);
+      });
+
+      if (pm.response.code === 200) {
+        var body = pm.response.json();
+        pm.collectionVariables.set('csrf_token', body.csrf_token);
+        if (body.user && body.user.id) pm.collectionVariables.set('session_user_id', body.user.id);
+
+        var session;
+        try {
+          if (pm.response.cookies && pm.response.cookies.has('idpp_session')) {
+            session = pm.response.cookies.get('idpp_session');
+          }
+        } catch (e) {}
+        if (!session) {
+          var raw = pm.response.headers.get('Set-Cookie') || '';
+          var match = raw.match(/idpp_session=([^;]+)/);
+          session = match ? match[1] : undefined;
+        }
+        if (session) pm.collectionVariables.set('session_token', session);
+
+        // The server deletes the pre-login nonce after a successful login.
+        pm.collectionVariables.set('login_nonce', '');
+        pm.collectionVariables.set('login_csrf_token', '');
+
+        pm.test('session cookie captured', function () {
+          pm.expect(!!session).to.be.true;
+        });
+        pm.test('session CSRF token captured', function () {
+          pm.expect(!!pm.collectionVariables.get('csrf_token')).to.be.true;
+        });
+      }
+    language: text/javascript
+order: 2000

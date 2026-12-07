@@ -1,0 +1,33 @@
+$kind: http-request
+name: Correct invoice field (save correction run)
+url: "{{base_url}}/processing-runs/{{processing_run_id}}/corrections"
+method: POST
+headers:
+  Accept: application/json
+  Content-Type: application/json
+  X-CSRF-Token: "{{csrf_token}}"
+  Cookie: idpp_session={{session_token}}
+body:
+  type: json
+  content: |-
+    {
+      "field": "{{correction_field}}",
+      "value": "{{correction_value}}"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('201 Created', function () {
+        pm.response.to.have.status(201);
+      });
+      if (pm.response.code === 201) {
+        var body = pm.response.json();
+        pm.collectionVariables.set('correction_run_id', body.processing_run_id);
+        pm.test('returns versioned correction run', function () {
+          pm.expect(body.parent_run_id).to.be.a('string');
+          pm.expect(body.status).to.be.oneOf(['completed', 'needs_review']);
+          pm.expect(body.validation_sha256).to.be.a('string');
+        });
+      }
+    language: text/javascript
+order: 2000

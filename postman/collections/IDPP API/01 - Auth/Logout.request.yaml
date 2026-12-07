@@ -1,0 +1,16 @@
+$kind: http-request
+url: "{{base_url}}/auth/logout"
+method: POST
+headers:
+  X-CSRF-Token: "{{csrf_token}}"
+  Cookie: idpp_session={{session_token}}
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('204 No Content', function () {
+        pm.response.to.have.status(204);
+      });
+      pm.collectionVariables.set('session_token', '');
+      pm.collectionVariables.set('csrf_token', '');
+    language: text/javascript
+order: 5000

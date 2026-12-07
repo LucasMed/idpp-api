@@ -125,6 +125,8 @@ See `.env.example` for the local-development variables. The test database has a 
 
 All state-changing authenticated operations derive the actor from the validated server-side session. The client cannot choose the audit actor.
 
+A ready-to-run Postman collection is included in `postman/` (with the workspace metadata in `.postman/`). It stores session/CSRF values in collection variables and covers the auth, upload, correction, and verification flows.
+
 ## Authentication and authorization
 
 - Passwords are hashed with Argon2id; raw passwords are not stored.

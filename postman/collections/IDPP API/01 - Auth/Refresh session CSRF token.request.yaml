@@ -1,0 +1,21 @@
+$kind: http-request
+url: "{{base_url}}/auth/csrf"
+method: GET
+headers:
+  Accept: application/json
+  Cookie: idpp_session={{session_token}}
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('200 OK', function () {
+        pm.response.to.have.status(200);
+      });
+      if (pm.response.code === 200) {
+        var body = pm.response.json();
+        pm.collectionVariables.set('csrf_token', body.csrf_token);
+        pm.test('csrf token captured', function () {
+          pm.expect(!!pm.collectionVariables.get('csrf_token')).to.be.true;
+        });
+      }
+    language: text/javascript
+order: 4000

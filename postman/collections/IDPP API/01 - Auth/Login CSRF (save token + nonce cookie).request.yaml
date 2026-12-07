@@ -1,0 +1,36 @@
+$kind: http-request
+url: "{{base_url}}/auth/login-csrf"
+method: GET
+headers:
+  Accept: application/json
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('200 OK', function () {
+        pm.response.to.have.status(200);
+      });
+
+      var body = pm.response.json();
+      pm.collectionVariables.set('login_csrf_token', body.csrf_token);
+
+      var nonce;
+      try {
+        if (pm.response.cookies && pm.response.cookies.has('idpp_login_nonce')) {
+          nonce = pm.response.cookies.get('idpp_login_nonce');
+        }
+      } catch (e) {}
+      if (!nonce) {
+        var raw = pm.response.headers.get('Set-Cookie') || '';
+        var match = raw.match(/idpp_login_nonce=([^;]+)/);
+        nonce = match ? match[1] : undefined;
+      }
+      if (nonce) pm.collectionVariables.set('login_nonce', nonce);
+
+      pm.test('login CSRF token captured', function () {
+        pm.expect(!!pm.collectionVariables.get('login_csrf_token')).to.be.true;
+      });
+      pm.test('login nonce cookie captured', function () {
+        pm.expect(!!pm.collectionVariables.get('login_nonce')).to.be.true;
+      });
+    language: text/javascript
+order: 1000

@@ -1,0 +1,31 @@
+$kind: http-request
+url: "{{base_url}}/admin/users"
+method: POST
+headers:
+  Accept: application/json
+  Content-Type: application/json
+  X-CSRF-Token: "{{csrf_token}}"
+  Cookie: idpp_session={{session_token}}
+body:
+  type: json
+  content: |-
+    {
+      "username": "{{new_username}}",
+      "password": "{{new_password}}",
+      "role": "{{new_role}}"
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('201 Created', function () {
+        pm.response.to.have.status(201);
+      });
+      if (pm.response.code === 201) {
+        var body = pm.response.json();
+        if (body.id) pm.collectionVariables.set('target_user_id', body.id);
+        pm.test('target user id captured', function () {
+          pm.expect(!!pm.collectionVariables.get('target_user_id')).to.be.true;
+        });
+      }
+    language: text/javascript
+order: 2000
