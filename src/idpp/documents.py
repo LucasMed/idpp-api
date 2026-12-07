@@ -11,15 +11,16 @@ from idpp.db import register_rollback_cleanup
 from idpp.extraction import DocumentExtractor
 from idpp.extraction_store import load_extraction, persist_extraction
 from idpp.invoice_extraction import (
-    ExtractionOutcome,
     InvoiceExtractionError,
     InvoiceExtractionResult,
     InvoiceExtractor,
     extract_invoice,
     review_invoice_extraction,
 )
+from idpp.invoice_validation import InvoiceValidation, validate_invoice_result
 from idpp.models import Document, ProcessingRun, ProcessingRunKind, ProcessingRunStatus
 from idpp.storage import DocumentStorage
+from idpp.validation_store import persist_validation
 
 
 def ingest_document(
@@ -31,7 +32,7 @@ def ingest_document(
     max_upload_bytes: int,
     extractor: DocumentExtractor,
     invoice_extractor: InvoiceExtractor,
-) -> tuple[Document, ProcessingRun, InvoiceExtractionResult]:
+) -> tuple[Document, ProcessingRun, InvoiceExtractionResult, InvoiceValidation]:
     document_id = uuid4()
     stored = storage.put(
         document_id=document_id,
@@ -79,12 +80,8 @@ def ingest_document(
             persisted_extraction,
             reason_code=error.reason_code,
         )
-    run.status = (
-        ProcessingRunStatus.COMPLETED
-        if invoice_result.outcome is ExtractionOutcome.COMPLETED
-        else ProcessingRunStatus.NEEDS_REVIEW
-    )
-    session.flush()
+    validation = validate_invoice_result(invoice_result)
+    persist_validation(session, run, validation)
 
     append_audit_event(
         session,
@@ -116,8 +113,12 @@ def ingest_document(
             "invoice_extraction_reason_code": invoice_result.reason_code,
             "invoice_field_count": len(invoice_result.response.fields),
             "invoice_tax_count": len(invoice_result.response.taxes),
+            "validation_outcome": validation.outcome.value,
+            "validation_reason_code": validation.issue_reason_code,
+            "validation_sha256": run.validation_sha256,
+            "manifest_sha256": run.manifest_sha256,
             "llm_provider": run.llm_provider,
             "llm_model": run.llm_model,
         },
     )
-    return document, run, invoice_result
+    return document, run, invoice_result, validation

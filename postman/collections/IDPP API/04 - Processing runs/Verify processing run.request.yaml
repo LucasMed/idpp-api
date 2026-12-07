@@ -1,0 +1,22 @@
+$kind: http-request
+url: "{{base_url}}/processing-runs/{{processing_run_id}}/verification"
+method: GET
+headers:
+  Accept: application/json
+  Cookie: idpp_session={{session_token}}
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('200 OK', function () {
+        pm.response.to.have.status(200);
+      });
+      if (pm.response.code === 200) {
+        var body = pm.response.json();
+        pm.test('returns verification flags', function () {
+          pm.expect(body.processing_run_id).to.be.a('string');
+          pm.expect(body).to.have.property('validation_verified');
+          pm.expect(body).to.have.property('manifest_verified');
+        });
+      }
+    language: text/javascript
+order: 1000

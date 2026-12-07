@@ -1,0 +1,41 @@
+$kind: collection
+description: |-
+  Postman collection for the IDPP (Internal invoice document processing platform) FastAPI endpoints.
+
+  Run the requests in order, or use the Collection Runner. The auth requests save everything later requests need into collection variables:
+
+  1. GET /auth/login-csrf saves the pre-login CSRF token and the idpp_login_nonce cookie value.
+  2. POST /auth/login saves the idpp_session cookie value and the session CSRF token (it also refreshes the pre-login CSRF token automatically, so it works when run alone).
+  3. Authenticated requests send the session with an explicit Cookie header and send X-CSRF-Token on mutating requests.
+
+  Why the explicit Cookie header: the API sets every cookie with the Secure attribute, and Postman does not send Secure cookies over http://localhost. This collection captures cookie values in collection variables and sends them with an explicit Cookie header instead of relying on Postman's cookie jar.
+
+  Before running:
+  - Set admin_username and admin_password locally to an existing administrator account; do not commit credentials.
+  - Set upload_file locally to a PDF/PNG/JPEG path, or pick the file manually in POST /documents. POST /documents needs a local Ollama instance for structured extraction; otherwise it returns 503 after persisting the run.
+  - After POST /documents saves `processing_run_id`, you can verify the run or submit a human correction from 04 - Processing runs.
+  - POST /admin/users returns 409 if postman_reviewer already exists. Change new_username between runs.
+
+  Collection variables can be edited in the collection's Variables tab. No environment file is required.
+variables:
+  base_url: http://127.0.0.1:8000
+  admin_username: REPLACE_WITH_ADMIN_USERNAME
+  admin_password: REPLACE_WITH_ADMIN_PASSWORD
+  login_csrf_token: ""
+  login_nonce: ""
+  session_token: ""
+  csrf_token: ""
+  session_user_id: ""
+  new_username: REPLACE_WITH_NEW_USERNAME
+  new_password: REPLACE_WITH_NEW_PASSWORD
+  new_role: reviewer
+  target_user_id: ""
+  patched_role: admin
+  patched_is_active: "true"
+  upload_file: REPLACE_WITH_LOCAL_INVOICE_FILE_PATH
+  document_id: ""
+  processing_run_id: ""
+  correction_field: issuer_tax_id
+  correction_value: REPLACE_WITH_CORRECTION_VALUE
+  correction_source: human
+  correction_run_id: ""

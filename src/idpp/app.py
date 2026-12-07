@@ -31,14 +31,20 @@ from idpp.config import Settings
 from idpp.db import DbSession, build_engine, build_session_factory
 from idpp.documents import ingest_document
 from idpp.extraction import DocumentExtractor, ExtractionRuntimeUnavailable
-from idpp.extraction_store import ExtractionPersistenceError
+from idpp.extraction_store import ExtractionPersistenceError, verify_extraction_snapshot
 from idpp.invoice_extraction import (
     InvoiceExtractor,
     invoice_extraction_payload,
 )
-from idpp.models import AuthSession, User
+from idpp.invoice_validation import FieldSource, validation_payload
+from idpp.models import AuthSession, ProcessingRun, User
 from idpp.provider_factory import build_invoice_extractor
-from idpp.schemas import LoginInput, UserCreateInput, UserUpdateInput
+from idpp.schemas import (
+    InvoiceCorrectionInput,
+    LoginInput,
+    UserCreateInput,
+    UserUpdateInput,
+)
 from idpp.security import (
     csrf_token_for_login,
     csrf_token_for_session,
@@ -62,6 +68,13 @@ from idpp.users import (
     create_user,
     normalize_username,
     update_user,
+)
+from idpp.validation_store import (
+    ValidationPersistenceError,
+    correct_invoice_field,
+    load_validation,
+    verify_manifest,
+    verify_validation_snapshot,
 )
 
 
@@ -185,7 +198,7 @@ def create_app(
     ) -> dict[str, object]:
         storage: DocumentStorage = request.app.state.document_storage
         try:
-            document, run, invoice_result = ingest_document(
+            document, run, invoice_result, validation = ingest_document(
                 db,
                 storage=storage,
                 upload=file,
@@ -231,6 +244,89 @@ def create_app(
             "sha256": document.sha256,
             "extraction_sha256": run.extraction_sha256,
             "invoice_extraction": invoice_extraction_payload(invoice_result),
+            "validation": validation_payload(validation),
+            "validation_sha256": run.validation_sha256,
+            "manifest_sha256": run.manifest_sha256,
+        }
+
+    @app.post(
+        "/processing-runs/{run_id}/corrections",
+        status_code=status.HTTP_201_CREATED,
+    )
+    def correct_invoice_field_endpoint(
+        run_id: UUID,
+        payload: InvoiceCorrectionInput,
+        actor: CurrentActor,
+        _csrf: Annotated[None, Depends(require_csrf)],
+        db: DbSession,
+    ) -> dict[str, object]:
+        run = db.get(ProcessingRun, run_id)
+        if run is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Processing run not found.",
+            )
+        try:
+            correction = correct_invoice_field(
+                db,
+                parent_run=run,
+                field=payload.field,
+                value=payload.value,
+                actor=actor,
+                source=FieldSource(payload.source),
+            )
+        except LookupError as error:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Validation results were not found for this run.",
+            ) from error
+        except ValueError as error:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=str(error),
+            ) from error
+        except ValidationPersistenceError as error:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Validation results could not be stored.",
+            ) from error
+
+        validation = load_validation(db, correction.id)
+        return {
+            "processing_run_id": str(correction.id),
+            "parent_run_id": (str(correction.parent_run_id) if correction.parent_run_id else None),
+            "document_id": str(correction.document_id),
+            "run_number": correction.run_number,
+            "status": correction.status.value,
+            "validation": validation_payload(validation),
+            "validation_sha256": correction.validation_sha256,
+            "manifest_sha256": correction.manifest_sha256,
+        }
+
+    @app.get("/processing-runs/{run_id}/verification")
+    def verify_processing_run(
+        run_id: UUID,
+        actor: CurrentActor,
+        db: DbSession,
+    ) -> dict[str, object]:
+        run = db.get(ProcessingRun, run_id)
+        if run is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Processing run not found.",
+            )
+        return {
+            "processing_run_id": str(run.id),
+            "extraction_sha256": run.extraction_sha256,
+            "validation_sha256": run.validation_sha256,
+            "manifest_sha256": run.manifest_sha256,
+            "extraction_verified": (
+                verify_extraction_snapshot(db, run.id)
+                if run.extraction_sha256 is not None
+                else None
+            ),
+            "validation_verified": verify_validation_snapshot(db, run.id),
+            "manifest_verified": verify_manifest(db, run.id),
         }
 
     @app.post("/auth/logout", status_code=status.HTTP_204_NO_CONTENT)

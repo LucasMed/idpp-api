@@ -14,6 +14,7 @@ from idpp.extraction import (
     PageExtraction,
 )
 from idpp.invoice_extraction import (
+    REQUIRED_INVOICE_FIELDS,
     ExtractionOutcome,
     InvoiceEvidenceContext,
     InvoiceExtractionError,
@@ -43,6 +44,19 @@ def _proposal(reference_id: str = "p1:e0") -> InvoiceExtractionResponse:
                 value="Acme",
                 evidence_refs=[reference_id],
             )
+        ]
+    )
+
+
+def _complete_response(reference_id: str = "p1:e0") -> InvoiceExtractionResponse:
+    return InvoiceExtractionResponse(
+        fields=[
+            InvoiceFieldProposal(
+                field=name,
+                value="1",
+                evidence_refs=[reference_id],
+            )
+            for name in REQUIRED_INVOICE_FIELDS
         ]
     )
 
@@ -118,6 +132,66 @@ def test_empty_provider_output_requires_review() -> None:
 
     assert result.outcome is ExtractionOutcome.NEEDS_REVIEW
     assert result.reason_code == "no_invoice_candidates"
+
+
+def test_duplicate_field_proposals_with_same_value_merge_their_evidence() -> None:
+    response = InvoiceExtractionResponse(
+        fields=[
+            InvoiceFieldProposal(
+                field=InvoiceFieldName.TOTAL,
+                value="1.210.000,00",
+                evidence_refs=["p1:e0"],
+            ),
+            InvoiceFieldProposal(
+                field=InvoiceFieldName.TOTAL,
+                value="1.210.000,00",
+                evidence_refs=["p1:page"],
+            ),
+        ]
+    )
+
+    assert len(response.fields) == 1
+    assert response.fields[0].field is InvoiceFieldName.TOTAL
+    assert response.fields[0].value == "1.210.000,00"
+    assert response.fields[0].evidence_refs == ["p1:e0", "p1:page"]
+
+
+def test_conflicting_duplicate_field_values_are_rejected() -> None:
+    with pytest.raises(ValueError, match="Conflicting values"):
+        InvoiceExtractionResponse(
+            fields=[
+                InvoiceFieldProposal(
+                    field=InvoiceFieldName.TOTAL,
+                    value="1.210.000,00",
+                    evidence_refs=["p1:e0"],
+                ),
+                InvoiceFieldProposal(
+                    field=InvoiceFieldName.TOTAL,
+                    value="1.300.000,00",
+                    evidence_refs=["p1:e0"],
+                ),
+            ]
+        )
+
+
+def test_missing_required_fields_requires_review() -> None:
+    provider = FakeInvoiceExtractor(_proposal())
+    extracted = ExtractionResult(pages=(_page(1, "Invoice from Acme"),))
+
+    result = extract_invoice(extracted, provider)
+
+    assert result.outcome is ExtractionOutcome.NEEDS_REVIEW
+    assert result.reason_code == "missing_required_fields"
+
+
+def test_all_required_fields_yield_completed_outcome() -> None:
+    provider = FakeInvoiceExtractor(_complete_response())
+    extracted = ExtractionResult(pages=(_page(1, "Invoice from Acme"),))
+
+    result = extract_invoice(extracted, provider)
+
+    assert result.outcome is ExtractionOutcome.COMPLETED
+    assert result.reason_code is None
 
 
 def test_provider_returning_invalid_object_is_reported_as_invalid_output() -> None:

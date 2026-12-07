@@ -2,7 +2,7 @@
 
 IDPP is an internal accounts-payable platform for receiving invoice documents, managing user access, and building an auditable processing workflow.
 
-> **Current status:** The first vertical delivers local accounts, role-based access, private document intake, per-run page-text extraction with OCR evidence, and an Ollama-backed structured-extraction path. Real local inference was verified with a synthetic invoice; production accuracy and evaluation against a bounded dataset remain pending. Deterministic validation, persisted field review/corrections, and a browser UI are still planned.
+> **Current status:** The first vertical delivers local accounts, role-based access, private document intake, per-run page-text extraction with OCR evidence, and an Ollama-backed structured-extraction path. Extractions are now validated deterministically per field, persisted as versioned field/validation rows, and exposed through review, correction, and hash-verification endpoints. Real local inference was verified with a synthetic invoice; production accuracy and evaluation against a bounded dataset remain pending. A browser UI is still planned.
 
 ## What is implemented
 
@@ -15,7 +15,7 @@ IDPP is an internal accounts-payable platform for receiving invoice documents, m
 - PostgreSQL records for users, sessions, audit events, documents, processing runs, extracted pages, and evidence fragments.
 - Alembic schema migrations and Docker Compose development/test database configurations.
 
-An upload creates a document and processing run, extracts and persists page text/evidence, then asks the configured local Ollama model for structured header and total candidates. Complete evidence with at least one candidate produces a `completed` run; partial page evidence can produce candidates from available pages but ends in `needs_review`. No usable evidence, an empty model response, or an unavailable/invalid provider response also ends in `needs_review`. Each returned candidate cites evidence references resolved to persisted page text or evidence fragments. These are proposals only: deterministic acceptance, field persistence, human corrections, and evaluation remain later work. The API does not yet provide document listing/download endpoints.
+An upload creates a document and processing run, extracts and persists page text/evidence, then asks the configured local Ollama model for structured header and total candidates. Complete evidence with at least one candidate produces a `completed` run; partial page evidence can produce candidates from available pages but ends in `needs_review`. No usable evidence, an empty model response, or an unavailable/invalid provider response also ends in `needs_review`. Each returned candidate cites evidence references resolved to persisted page text or evidence fragments. Candidates are then validated deterministically per field and amount, persisted with an `accepted`, `needs_review`, or `not_found` state, and linked to a canonical validation snapshot. Human corrections create a new versioned processing run that preserves the original extraction. The API does not yet provide document listing/download endpoints.
 
 ## Technology
 
@@ -116,12 +116,16 @@ See `.env.example` for the local-development variables. The test database has a 
 | `GET` | `/auth/csrf` | Authenticated | Returns the CSRF token for the current session. |
 | `GET` | `/auth/me` | Authenticated | Returns the current user's public account details. |
 | `POST` | `/auth/logout` | Authenticated + CSRF | Revokes the current session. |
-| `POST` | `/documents` | Authenticated + CSRF | Uploads a document, persists page text/evidence, and returns structured invoice candidates with resolved citations. |
+| `POST` | `/documents` | Authenticated + CSRF | Uploads a document, persists page text/evidence, validates structured invoice candidates, and returns field states with canonical hashes. |
+| `POST` | `/processing-runs/{id}/corrections` | Authenticated + CSRF | Records a reviewer correction as a new versioned processing run while preserving the original extraction. Optional `source` is `human` (default) or `derived_accepted` for a confirmed derived suggestion. |
+| `GET` | `/processing-runs/{id}/verification` | Authenticated | Recomputes extraction, validation, and manifest digests and reports whether each snapshot matches. |
 | `GET` | `/admin/users` | Administrator | Lists user accounts. |
 | `POST` | `/admin/users` | Administrator | Creates a user account. |
 | `PATCH` | `/admin/users/{id}` | Administrator | Updates a user's account, role, or active status. |
 
 All state-changing authenticated operations derive the actor from the validated server-side session. The client cannot choose the audit actor.
+
+A ready-to-run Postman collection is included in `postman/` (with the workspace metadata in `.postman/`). It stores session/CSRF values in collection variables and covers the auth, upload, correction, and verification flows.
 
 ## Authentication and authorization
 
@@ -147,7 +151,10 @@ All state-changing authenticated operations derive the actor from the validated 
 - Structured extraction reads the persisted run evidence and never reopens the original or invokes PDF/OCR libraries again. The model can return only field values and evidence-reference IDs; page numbers, source text, and coordinates in the API response are resolved from stored evidence.
 - The Ollama adapter disables proxy auto-detection and rejects all HTTP redirects so invoice evidence stays on the configured loopback endpoint.
 - A mixed document with any page lacking usable text remains `needs_review`, even when candidates can be extracted from other pages. No usable evidence, an empty model response, or provider failure is a terminal review outcome, not a lingering `processing` run.
-- Candidate fields and tax breakdowns are returned by the upload response but are not yet persisted or accepted. Deterministic validation and versioned field persistence are planned for T5.
+- Candidate fields are validated deterministically before acceptance. Each field carries an `accepted`, `needs_review`, or `not_found` state; monetary values are parsed in Argentine or US notation into decimal strings, and `subtotal + tax_total == total` plus the tax breakdown sum must be coherent. The validation payload also exposes `required_fields`, `missing_fields` (absent required data a reviewer must complete), and `needs_review_fields` (values obtained but rejected with a reason code), and every field row carries a `required` flag. A missing monetary field includes an advisory `suggestion` derived deterministically from an accepted tax breakdown (`tax_breakdown_taxable_base_sum`, `tax_breakdown_amount_sum`, `subtotal_plus_tax_total`), carrying its `basis`, `based_on`, and inherited `evidence_refs`; suggestions never change the run outcome and are persisted only when a reviewer confirms them.
+- Validated fields, tax breakdowns, and validation results are persisted per processing run with their evidence references. A human correction creates a linked `human_correction` run with its own validation snapshot; the original run and its fields remain unchanged. Corrections accept an optional `source`: `human` (default) for a typed value, `derived_accepted` when the reviewer confirms a derived suggestion; the recorded source is carried on the corrected field and the audit event.
+- Each validation snapshot and run manifest has a versioned SHA-256 digest. `GET /processing-runs/{id}/verification` recomputes them to detect later changes; this is tamper detection, not immutability or protection from privileged database access.
+- Direct image uploads are decoded with an explicit 40M-pixel ceiling, in addition to Pillow's decompression-bomb guard.
 - Extraction records contain source text. The application does not write complete extracted text to logs or error messages, and no automatic retention policy is applied.
 - A failed database write triggers cleanup of the newly stored file.
 
@@ -220,7 +227,7 @@ Static checks:
 
 The current MVP targets one internal accounts-payable team. Multi-organization support, OIDC/SSO, cloud object storage, and immutable storage are not included.
 
-Planned work includes deterministic field validation and persistence, human review/corrections, a minimal browser workflow, and evaluation against a bounded dataset. Completing structured extraction does not establish production accuracy.
+Planned work includes a minimal browser workflow for review and correction, and evaluation against a bounded dataset. Completing structured extraction does not establish production accuracy.
 
 ## License
 

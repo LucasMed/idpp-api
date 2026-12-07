@@ -1,0 +1,28 @@
+$kind: http-request
+name: Update user (role / active)
+url: "{{base_url}}/admin/users/{{target_user_id}}"
+method: PATCH
+headers:
+  Accept: application/json
+  Content-Type: application/json
+  X-CSRF-Token: "{{csrf_token}}"
+  Cookie: idpp_session={{session_token}}
+body:
+  type: json
+  content: |-
+    {
+      "role": "{{patched_role}}",
+      "is_active": {{patched_is_active}}
+    }
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('200 OK', function () {
+        pm.response.to.have.status(200);
+      });
+      if (pm.response.code === 200) {
+        var body = pm.response.json();
+        if (body.id) pm.collectionVariables.set('target_user_id', body.id);
+      }
+    language: text/javascript
+order: 3000

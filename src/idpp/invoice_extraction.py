@@ -75,10 +75,27 @@ class InvoiceExtractionResponse(BaseModel):
     taxes: list[TaxBreakdownProposal] = Field(default_factory=list, max_length=20)
 
     @model_validator(mode="after")
-    def field_names_are_unique(self) -> InvoiceExtractionResponse:
-        names = [proposal.field for proposal in self.fields]
-        if len(set(names)) != len(names):
-            raise ValueError("Invoice field names must be unique.")
+    def merge_duplicate_field_names(self) -> InvoiceExtractionResponse:
+        """Merge repeated proposals for the same field name.
+
+        Small local models can emit the same field more than once even though a
+        valid response holds a field name at most once. When repeated proposals
+        agree on the value we keep a single proposal and union their cited
+        evidence. A genuine disagreement is unsafe to resolve automatically, so
+        it is rejected and surfaces as invalid provider output.
+        """
+        merged: dict[InvoiceFieldName, InvoiceFieldProposal] = {}
+        for proposal in self.fields:
+            existing = merged.get(proposal.field)
+            if existing is None:
+                merged[proposal.field] = proposal
+                continue
+            if existing.value != proposal.value:
+                raise ValueError("Conflicting values were returned for the same invoice field.")
+            references = list(dict.fromkeys([*existing.evidence_refs, *proposal.evidence_refs]))
+            merged[proposal.field] = existing.model_copy(update={"evidence_refs": references[:16]})
+        if len(merged) != len(self.fields):
+            self.fields = list(merged.values())
         return self
 
 
@@ -129,6 +146,21 @@ class ExtractionOutcome(StrEnum):
     NEEDS_REVIEW = "needs_review"
 
 
+# Fields an invoice header extraction must contain before it can be considered
+# complete without human review. Tune this set for the invoices you process
+# (for example, monotributo invoices may legitimately omit subtotal/tax_total).
+REQUIRED_INVOICE_FIELDS: frozenset[InvoiceFieldName] = frozenset(
+    {
+        InvoiceFieldName.ISSUER_NAME,
+        InvoiceFieldName.ISSUER_TAX_ID,
+        InvoiceFieldName.ISSUE_DATE,
+        InvoiceFieldName.SUBTOTAL,
+        InvoiceFieldName.TAX_TOTAL,
+        InvoiceFieldName.TOTAL,
+    }
+)
+
+
 @dataclass(frozen=True)
 class InvoiceExtractionResult:
     response: InvoiceExtractionResponse
@@ -174,10 +206,27 @@ def extract_invoice(
             reason_code="no_invoice_candidates",
             evidence_sources=tuple(context.sources),
         )
+    if partial:
+        return InvoiceExtractionResult(
+            response=response,
+            outcome=ExtractionOutcome.NEEDS_REVIEW,
+            reason_code="partial_page_evidence",
+            evidence_sources=tuple(context.sources),
+        )
+    missing_fields = REQUIRED_INVOICE_FIELDS.difference(
+        proposal.field for proposal in response.fields
+    )
+    if missing_fields:
+        return InvoiceExtractionResult(
+            response=response,
+            outcome=ExtractionOutcome.NEEDS_REVIEW,
+            reason_code="missing_required_fields",
+            evidence_sources=tuple(context.sources),
+        )
     return InvoiceExtractionResult(
         response=response,
-        outcome=ExtractionOutcome.NEEDS_REVIEW if partial else ExtractionOutcome.COMPLETED,
-        reason_code="partial_page_evidence" if partial else None,
+        outcome=ExtractionOutcome.COMPLETED,
+        reason_code=None,
         evidence_sources=tuple(context.sources),
     )
 

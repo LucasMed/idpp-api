@@ -336,3 +336,119 @@ class EvidenceFragment(Base):
     width: Mapped[float | None] = mapped_column("bbox_width", Float)
     height: Mapped[float | None] = mapped_column("bbox_height", Float)
     confidence: Mapped[float | None] = mapped_column(Float)
+
+
+class ExtractedField(Base):
+    __tablename__ = "extracted_fields"
+    __table_args__ = (
+        UniqueConstraint(
+            "processing_run_id",
+            "field_name",
+            name="uq_extracted_fields_run_name",
+        ),
+        CheckConstraint(
+            "state IN ('accepted', 'needs_review', 'not_found')",
+            name="ck_extracted_fields_state",
+        ),
+        CheckConstraint(
+            "source IN ('provider', 'human', 'derived_accepted')",
+            name="ck_extracted_fields_source",
+        ),
+        Index(
+            "ix_extracted_fields_run_state",
+            "processing_run_id",
+            "state",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(PostgreSQLUUID(as_uuid=True), primary_key=True, default=uuid4)
+    processing_run_id: Mapped[UUID] = mapped_column(
+        PostgreSQLUUID(as_uuid=True),
+        ForeignKey("processing_runs.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    field_name: Mapped[str] = mapped_column(String(40), nullable=False)
+    raw_value: Mapped[str | None] = mapped_column(Text)
+    validated_value: Mapped[str | None] = mapped_column(Text)
+    state: Mapped[str] = mapped_column(String(20), nullable=False)
+    reason_code: Mapped[str | None] = mapped_column(String(60))
+    evidence_refs: Mapped[list[str]] = mapped_column(
+        JSONB().with_variant(JSON(), "sqlite"), nullable=False, default=list
+    )
+    source: Mapped[str] = mapped_column(String(20), nullable=False, default="provider")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class ExtractedTax(Base):
+    __tablename__ = "extracted_taxes"
+    __table_args__ = (
+        UniqueConstraint(
+            "processing_run_id",
+            "tax_index",
+            name="uq_extracted_taxes_run_index",
+        ),
+        CheckConstraint("tax_index >= 0", name="ck_extracted_taxes_nonnegative_index"),
+        CheckConstraint(
+            "state IN ('accepted', 'needs_review', 'not_found')",
+            name="ck_extracted_taxes_state",
+        ),
+        CheckConstraint(
+            "source IN ('provider', 'human')",
+            name="ck_extracted_taxes_source",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(PostgreSQLUUID(as_uuid=True), primary_key=True, default=uuid4)
+    processing_run_id: Mapped[UUID] = mapped_column(
+        PostgreSQLUUID(as_uuid=True),
+        ForeignKey("processing_runs.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    tax_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    tax_label: Mapped[str] = mapped_column(Text, nullable=False)
+    taxable_base: Mapped[str | None] = mapped_column(Text)
+    rate: Mapped[str | None] = mapped_column(String(40))
+    amount: Mapped[str] = mapped_column(Text, nullable=False)
+    validated_amount: Mapped[str | None] = mapped_column(Text)
+    state: Mapped[str] = mapped_column(String(20), nullable=False)
+    reason_code: Mapped[str | None] = mapped_column(String(60))
+    evidence_refs: Mapped[list[str]] = mapped_column(
+        JSONB().with_variant(JSON(), "sqlite"), nullable=False, default=list
+    )
+    source: Mapped[str] = mapped_column(String(20), nullable=False, default="provider")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class ValidationResult(Base):
+    __tablename__ = "validation_results"
+    __table_args__ = (
+        UniqueConstraint(
+            "processing_run_id",
+            name="uq_validation_results_run",
+        ),
+        CheckConstraint(
+            "outcome IN ('completed', 'needs_review')",
+            name="ck_validation_results_outcome",
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(PostgreSQLUUID(as_uuid=True), primary_key=True, default=uuid4)
+    processing_run_id: Mapped[UUID] = mapped_column(
+        PostgreSQLUUID(as_uuid=True),
+        ForeignKey("processing_runs.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    outcome: Mapped[str] = mapped_column(String(20), nullable=False)
+    issue_reason_code: Mapped[str | None] = mapped_column(String(60))
+    validation_version: Mapped[str] = mapped_column(String(120), nullable=False)
+    manifest_version: Mapped[str] = mapped_column(String(120), nullable=False)
+    details: Mapped[dict[str, object]] = mapped_column(
+        JSONB().with_variant(JSON(), "sqlite"), nullable=False, default=dict
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
