@@ -39,16 +39,35 @@ def request_json(response: httpx.Response) -> dict[str, Any]:
     return body
 
 
+def session_headers(
+    client: httpx.Client,
+    headers: dict[str, str] | None = None,
+) -> dict[str, str]:
+    result = dict(headers or {})
+    if client.base_url.scheme == "http" and client.base_url.host in {
+        "localhost",
+        "127.0.0.1",
+        "::1",
+    }:
+        # Browsers treat localhost as a secure development context, while
+        # HTTPX correctly withholds Secure cookies on plain HTTP. Mirror the
+        # browser's local-only behavior without weakening production cookies.
+        cookies = "; ".join(f"{name}={value}" for name, value in client.cookies.items())
+        if cookies:
+            result["Cookie"] = cookies
+    return result
+
+
 def login(client: httpx.Client, username: str, password: str) -> str:
     login_csrf = request_json(client.get("/auth/login-csrf"))["csrf_token"]
     request_json(
         client.post(
             "/auth/login",
             json={"username": username, "password": password},
-            headers={"X-CSRF-Token": login_csrf},
+            headers=session_headers(client, {"X-CSRF-Token": login_csrf}),
         )
     )
-    return request_json(client.get("/auth/csrf"))["csrf_token"]
+    return request_json(client.get("/auth/csrf", headers=session_headers(client)))["csrf_token"]
 
 
 def evaluate_case(
@@ -63,11 +82,16 @@ def evaluate_case(
         response = client.post(
             "/documents",
             files={"file": (file_path.name, document, "application/octet-stream")},
-            headers={"X-CSRF-Token": csrf_token},
+            headers=session_headers(client, {"X-CSRF-Token": csrf_token}),
         )
     elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
     upload = request_json(response)
-    run = request_json(client.get(f"/processing-runs/{upload['processing_run_id']}"))
+    run = request_json(
+        client.get(
+            f"/processing-runs/{upload['processing_run_id']}",
+            headers=session_headers(client),
+        )
+    )
 
     fields = {
         field["field"]: field

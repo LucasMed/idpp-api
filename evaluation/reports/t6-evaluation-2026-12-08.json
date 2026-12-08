@@ -1,0 +1,56 @@
+{
+  "dataset": "idpp-invoice-eval-v1",
+  "scope": "bounded local evaluation; not a production-accuracy claim",
+  "results": [
+    {
+      "id": "native-text-invoice",
+      "route": "pdf_text",
+      "processing_run_id": "8b8f0f3b-041e-4ead-b8a0-4c2d742722bb",
+      "schema_valid": true,
+      "field_accuracy": 0.7778,
+      "matched_fields": 7,
+      "expected_fields": 9,
+      "latency_ms": 16752.88,
+      "status": "needs_review",
+      "outcome": "needs_review"
+    },
+    {
+      "id": "scanned-pdf-invoice",
+      "route": "ocr",
+      "processing_run_id": "bf3e2e78-b0c4-48d6-a8b0-87bcb0376725",
+      "schema_valid": true,
+      "field_accuracy": 0.0,
+      "matched_fields": 0,
+      "expected_fields": 7,
+      "latency_ms": 7500.93,
+      "status": "needs_review",
+      "outcome": "needs_review"
+    },
+    {
+      "id": "scanned-image-invoice",
+      "route": "ocr",
+      "processing_run_id": "16b06b07-3080-4296-aae7-19cef57758c1",
+      "schema_valid": true,
+      "field_accuracy": 0.0,
+      "matched_fields": 0,
+      "expected_fields": 7,
+      "latency_ms": 4248.35,
+      "status": "needs_review",
+      "outcome": "needs_review"
+    }
+  ],
+  "summary": {
+    "cases": 3,
+    "schema_valid_cases": 3,
+    "average_field_accuracy": 0.2593,
+    "average_latency_ms": 9500.72,
+    "baseline_rss_kb": 29328,
+    "max_rss_kb": 33568
+  },
+  "limitations": [
+    "The dataset covers one native-text PDF and two OCR inputs only.",
+    "Resource usage is the evaluator process maximum resident set size.",
+    "The results do not establish production readiness or production accuracy.",
+    "Both OCR cases produced no matching header fields and require model/OCR investigation."
+  ]
+}
