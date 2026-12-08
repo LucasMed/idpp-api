@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
@@ -190,6 +191,7 @@ def extract_invoice(
             "The provider returned invalid structured output.",
             reason_code="invalid_provider_output",
         ) from None
+    response = _merge_explicit_ocr_candidates(response, context)
     available_references = {source.reference_id for source in context.sources}
     for proposal in [*response.fields, *response.taxes]:
         if not set(proposal.evidence_refs).issubset(available_references):
@@ -229,6 +231,100 @@ def extract_invoice(
         reason_code=None,
         evidence_sources=tuple(context.sources),
     )
+
+
+def _merge_explicit_ocr_candidates(
+    response: InvoiceExtractionResponse,
+    context: InvoiceEvidenceContext,
+) -> InvoiceExtractionResponse:
+    """Fill absent fields that are explicitly labeled in OCR page text."""
+    field_proposals = {proposal.field: proposal for proposal in response.fields}
+    conflicting_fields: set[InvoiceFieldName] = set()
+    tax_proposals = list(response.taxes)
+    for page in context.pages:
+        if page.method != "ocr" or not _has_usable_text(page.text):
+            continue
+        page_reference = f"p{page.page_number}:page"
+        for field, value in _explicit_ocr_fields(page.text):
+            proposal = InvoiceFieldProposal(
+                field=field,
+                value=value,
+                evidence_refs=[page_reference],
+            )
+            existing = field_proposals.get(field)
+            if existing is not None and existing.value != value:
+                conflicting_fields.add(field)
+            elif existing is None and field not in conflicting_fields:
+                field_proposals[field] = proposal
+        for tax in _explicit_ocr_taxes(page.text, page_reference):
+            if not any(
+                existing.tax_label == tax.tax_label and existing.amount == tax.amount
+                for existing in tax_proposals
+            ):
+                tax_proposals.append(tax)
+
+    for field in conflicting_fields:
+        field_proposals.pop(field, None)
+    return response.model_copy(
+        update={
+            "fields": list(field_proposals.values()),
+            "taxes": tax_proposals,
+        }
+    )
+
+
+def _explicit_ocr_fields(text: str) -> list[tuple[InvoiceFieldName, str]]:
+    patterns = (
+        (InvoiceFieldName.INVOICE_TYPE, r"\bclase\s+([A-E])\b"),
+        (
+            InvoiceFieldName.ISSUER_NAME,
+            r"\bComprobante\s+clase\s+[A-E]\s+(.+?)\s+CUIT(?:\s+emisor)?\s*:",
+        ),
+        (
+            InvoiceFieldName.ISSUER_TAX_ID,
+            r"\bCUIT\s+emisor\s*:\s*([0-9][0-9-]{6,})",
+        ),
+        (
+            InvoiceFieldName.ISSUE_DATE,
+            r"\bFecha\s+de\s+emisi[oó]n\s*:\s*(\d{2}/\d{2}/\d{4})",
+        ),
+        (
+            InvoiceFieldName.INVOICE_NUMBER,
+            r"\bComprobante\s*:\s*([0-9]{4,5}-[0-9]{4,8})",
+        ),
+        (InvoiceFieldName.CURRENCY, r"\bMoneda\s*:\s*([A-Z]{3})\b"),
+        (InvoiceFieldName.SUBTOTAL, r"\bNeto\s+gravado\s*:\s*([0-9][0-9.,]*)"),
+        (
+            InvoiceFieldName.TAX_TOTAL,
+            r"\bIVA\s*(?:\d{1,2})?\s*%\s*:\s*([0-9][0-9.,]*)",
+        ),
+        (InvoiceFieldName.TOTAL, r"\bTotal\s*:\s*([0-9][0-9.,]*)"),
+    )
+    fields = []
+    for field, pattern in patterns:
+        match = re.search(pattern, text, flags=re.IGNORECASE)
+        if match:
+            fields.append((field, match.group(1).strip()))
+    return fields
+
+
+def _explicit_ocr_taxes(text: str, page_reference: str) -> list[TaxBreakdownProposal]:
+    taxes = []
+    for match in re.finditer(
+        r"\bIVA\s*(?P<rate>\d{1,2})?\s*%\s*:\s*(?P<amount>[0-9][0-9.,]*)",
+        text,
+        flags=re.IGNORECASE,
+    ):
+        rate = match.group("rate")
+        taxes.append(
+            TaxBreakdownProposal(
+                tax_label=f"IVA {rate}%" if rate else "IVA",
+                rate=f"{rate}%" if rate else None,
+                amount=match.group("amount"),
+                evidence_refs=[page_reference],
+            )
+        )
+    return taxes
 
 
 def review_invoice_extraction(
