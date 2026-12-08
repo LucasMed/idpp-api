@@ -43,7 +43,7 @@ def test_authenticated_browser_workflow_can_load_and_correct_run(
 
     assert status_response.status_code == 200
     assert status_response.json()["processing_run_id"] == run_id
-    assert status_response.json()["validation"]["outcome"] == "needs_review"
+    assert status_response.json()["validation"]["outcome"] == "completed"
 
     correction = client.post(
         f"/processing-runs/{run_id}/corrections",

@@ -129,6 +129,27 @@ def test_ocr_fallback_extracts_explicitly_labeled_invoice_values() -> None:
     assert result.response.taxes[0].evidence_refs == ["p1:page"]
 
 
+def test_native_text_fallback_extracts_explicitly_labeled_invoice_values() -> None:
+    provider = FakeInvoiceExtractor(InvoiceExtractionResponse())
+    text = (
+        "FACTURA ELECTRONICA Comprobante clase A SERVICIOS DEL SUR SRL "
+        "CUIT emisor: 30-71234567-8 Fecha de emision: 14/10/2026 "
+        "Comprobante: 00003-00001234 Moneda: ARS Neto gravado: 1.000.000,00 "
+        "IVA 21%: 210.000,00 Total: 1.210.000,00"
+    )
+
+    result = extract_invoice(
+        ExtractionResult(pages=(_page(1, text),)),
+        provider,
+    )
+
+    assert result.outcome is ExtractionOutcome.COMPLETED
+    fields = {proposal.field: proposal for proposal in result.response.fields}
+    assert fields[InvoiceFieldName.ISSUER_NAME].value == "SERVICIOS DEL SUR SRL"
+    assert fields[InvoiceFieldName.ISSUER_TAX_ID].value == "30-71234567-8"
+    assert fields[InvoiceFieldName.ISSUER_NAME].evidence_refs == ["p1:page"]
+
+
 def test_provider_cannot_cite_evidence_outside_the_processing_run() -> None:
     provider = FakeInvoiceExtractor(_proposal("p9:e0"))
     extracted = ExtractionResult(pages=(_page(1, "Invoice from Acme"),))
