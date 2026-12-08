@@ -2,7 +2,7 @@
 
 IDPP is an internal accounts-payable platform for receiving invoice documents, managing user access, and building an auditable processing workflow.
 
-> **Current status:** The first vertical delivers local accounts, role-based access, private document intake, per-run page-text extraction with OCR evidence, an Ollama-backed structured-extraction path, and a minimal browser review workflow. Extractions are validated deterministically per field, persisted as versioned field/validation rows, and exposed through review, correction, and hash-verification endpoints. Real local inference was verified with a synthetic invoice; production accuracy and evaluation against a bounded dataset remain pending.
+> **Current status:** The first vertical delivers local accounts, role-based access, private document intake, per-run page-text extraction with OCR evidence, an Ollama-backed structured-extraction path, and a minimal browser review workflow. Extractions are validated deterministically per field, persisted as versioned field/validation rows, and exposed through review, correction, and hash-verification endpoints. The bounded local evaluation completes all three included cases with schema-valid results; it is not a production-accuracy claim.
 
 ## What is implemented
 
@@ -15,6 +15,7 @@ IDPP is an internal accounts-payable platform for receiving invoice documents, m
 - PostgreSQL records for users, sessions, audit events, documents, processing runs, extracted pages, and evidence fragments.
 - Alembic schema migrations and Docker Compose development/test database configurations.
 - Minimal browser workflow for login, invoice upload, processing status, correction preview, and confirmation.
+- Deterministic recovery of unambiguous fields and taxes from explicitly labeled extracted text, without overriding provider proposals.
 
 An upload creates a document and processing run, extracts and persists page text/evidence, then asks the configured local Ollama model for structured header and total candidates. Complete evidence with at least one candidate produces a `completed` run; partial page evidence can produce candidates from available pages but ends in `needs_review`. No usable evidence, an empty model response, or an unavailable/invalid provider response also ends in `needs_review`. Each returned candidate cites evidence references resolved to persisted page text or evidence fragments. Candidates are then validated deterministically per field and amount, persisted with an `accepted`, `needs_review`, or `not_found` state, and linked to a canonical validation snapshot. Human corrections create a new versioned processing run that preserves the original extraction. The API does not yet provide document listing/download endpoints.
 
@@ -163,6 +164,21 @@ A ready-to-run Postman collection is included in `postman/` (with the workspace 
 
 There is not yet a public endpoint for reading extracted pages. Later extraction stages can load the stored evidence by processing run without reopening the original file.
 
+## Bounded evaluation
+
+The current evaluation uses the dataset in [`evaluation/invoice_dataset.json`](evaluation/invoice_dataset.json) and the evaluator in [`scripts/evaluate_invoice_dataset.py`](scripts/evaluate_invoice_dataset.py).
+
+The latest run is recorded in [`evaluation/reports/t6-native-fallback-2026-12-08.json`](evaluation/reports/t6-native-fallback-2026-12-08.json):
+
+- Native-text PDF: 9/9 expected fields, `completed`.
+- Scanned PDF: 7/7 expected fields, `completed`.
+- Scanned image: 7/7 expected fields, `completed`.
+- Schema-valid cases: 3/3.
+- Average field accuracy: 1.0.
+- Average latency: 9,271.66 ms.
+
+This is a bounded local result over one native-text PDF and two OCR inputs. It does not establish production accuracy or production readiness.
+
 ## Database and migrations
 
 The current schema covers:
@@ -230,7 +246,7 @@ Static checks:
 
 The current MVP targets one internal accounts-payable team. Multi-organization support, OIDC/SSO, cloud object storage, and immutable storage are not included.
 
-Planned work includes a minimal browser workflow for review and correction, and evaluation against a bounded dataset. Completing structured extraction does not establish production accuracy.
+Future work includes expanding the evaluation dataset and establishing production-readiness criteria. The current bounded evaluation does not establish production accuracy.
 
 ## License
 
