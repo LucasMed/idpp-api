@@ -1,0 +1,57 @@
+{
+  "dataset": "idpp-invoice-eval-v1",
+  "scope": "bounded local evaluation; not a production-accuracy claim",
+  "change": "deterministic fallback for explicitly labeled native and OCR fields",
+  "results": [
+    {
+      "id": "native-text-invoice",
+      "route": "pdf_text",
+      "processing_run_id": "da2453f6-1b55-40f9-81d3-351184e57e48",
+      "schema_valid": true,
+      "field_accuracy": 1.0,
+      "matched_fields": 9,
+      "expected_fields": 9,
+      "latency_ms": 16438.61,
+      "status": "completed",
+      "outcome": "completed"
+    },
+    {
+      "id": "scanned-pdf-invoice",
+      "route": "ocr",
+      "processing_run_id": "23578e68-9849-4e1f-a8f0-a00660161da3",
+      "schema_valid": true,
+      "field_accuracy": 1.0,
+      "matched_fields": 7,
+      "expected_fields": 7,
+      "latency_ms": 7103.83,
+      "status": "completed",
+      "outcome": "completed"
+    },
+    {
+      "id": "scanned-image-invoice",
+      "route": "ocr",
+      "processing_run_id": "1e0f7aed-465e-4908-9a84-e03e195050cf",
+      "schema_valid": true,
+      "field_accuracy": 1.0,
+      "matched_fields": 7,
+      "expected_fields": 7,
+      "latency_ms": 4272.54,
+      "status": "completed",
+      "outcome": "completed"
+    }
+  ],
+  "summary": {
+    "cases": 3,
+    "schema_valid_cases": 3,
+    "average_field_accuracy": 1.0,
+    "average_latency_ms": 9271.66,
+    "baseline_rss_kb": 29328,
+    "max_rss_kb": 33376
+  },
+  "limitations": [
+    "The dataset covers one native-text PDF and two OCR inputs only.",
+    "Resource usage is the evaluator process maximum resident set size.",
+    "The results do not establish production readiness or production accuracy.",
+    "The fallback only extracts unambiguous values from explicitly labeled text and never overrides provider values."
+  ]
+}

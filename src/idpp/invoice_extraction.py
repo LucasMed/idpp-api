@@ -191,7 +191,7 @@ def extract_invoice(
             "The provider returned invalid structured output.",
             reason_code="invalid_provider_output",
         ) from None
-    response = _merge_explicit_ocr_candidates(response, context)
+    response = _merge_explicit_labeled_candidates(response, context)
     available_references = {source.reference_id for source in context.sources}
     for proposal in [*response.fields, *response.taxes]:
         if not set(proposal.evidence_refs).issubset(available_references):
@@ -233,19 +233,19 @@ def extract_invoice(
     )
 
 
-def _merge_explicit_ocr_candidates(
+def _merge_explicit_labeled_candidates(
     response: InvoiceExtractionResponse,
     context: InvoiceEvidenceContext,
 ) -> InvoiceExtractionResponse:
-    """Fill absent fields that are explicitly labeled in OCR page text."""
+    """Fill absent fields that are explicitly labeled in extracted page text."""
     field_proposals = {proposal.field: proposal for proposal in response.fields}
     conflicting_fields: set[InvoiceFieldName] = set()
     tax_proposals = list(response.taxes)
     for page in context.pages:
-        if page.method != "ocr" or not _has_usable_text(page.text):
+        if not _has_usable_text(page.text):
             continue
         page_reference = f"p{page.page_number}:page"
-        for field, value in _explicit_ocr_fields(page.text):
+        for field, value in _explicit_labeled_fields(page.text):
             proposal = InvoiceFieldProposal(
                 field=field,
                 value=value,
@@ -256,7 +256,7 @@ def _merge_explicit_ocr_candidates(
                 conflicting_fields.add(field)
             elif existing is None and field not in conflicting_fields:
                 field_proposals[field] = proposal
-        for tax in _explicit_ocr_taxes(page.text, page_reference):
+        for tax in _explicit_labeled_taxes(page.text, page_reference):
             if not any(
                 existing.tax_label == tax.tax_label and existing.amount == tax.amount
                 for existing in tax_proposals
@@ -273,7 +273,7 @@ def _merge_explicit_ocr_candidates(
     )
 
 
-def _explicit_ocr_fields(text: str) -> list[tuple[InvoiceFieldName, str]]:
+def _explicit_labeled_fields(text: str) -> list[tuple[InvoiceFieldName, str]]:
     patterns = (
         (InvoiceFieldName.INVOICE_TYPE, r"\bclase\s+([A-E])\b"),
         (
@@ -308,7 +308,7 @@ def _explicit_ocr_fields(text: str) -> list[tuple[InvoiceFieldName, str]]:
     return fields
 
 
-def _explicit_ocr_taxes(text: str, page_reference: str) -> list[TaxBreakdownProposal]:
+def _explicit_labeled_taxes(text: str, page_reference: str) -> list[TaxBreakdownProposal]:
     taxes = []
     for match in re.finditer(
         r"\bIVA\s*(?P<rate>\d{1,2})?\s*%\s*:\s*(?P<amount>[0-9][0-9.,]*)",
