@@ -1,0 +1,24 @@
+$kind: http-request
+url: "{{base_url}}/intake-attempts/{{intake_attempt_id}}"
+method: GET
+headers:
+  Accept: application/json
+  Cookie: idpp_session={{session_token}}
+scripts:
+  - type: afterResponse
+    code: |-
+      // 404 covers both a missing attempt and another submitter's attempt.
+      pm.test('200 OK or 404', function () {
+        pm.expect([200, 404]).to.include(pm.response.code);
+      });
+      if (pm.response.code === 200) {
+        var body = pm.response.json();
+        pm.test('exposes failure detail', function () {
+          pm.expect(body).to.have.property('status');
+          pm.expect(body).to.have.property('failed_stage');
+          pm.expect(body).to.have.property('error_code');
+          pm.expect(body).to.have.property('retryable');
+        });
+      }
+    language: text/javascript
+order: 2000

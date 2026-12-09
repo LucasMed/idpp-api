@@ -2,11 +2,11 @@
 
 IDPP is an internal accounts-payable platform for receiving invoice documents, managing user access, and building an auditable processing workflow.
 
-> **Current status:** The first vertical delivers local accounts, role-based access, private document intake, per-run page-text extraction with OCR evidence, an Ollama-backed structured-extraction path, and a minimal browser review workflow. Extractions are validated deterministically per field, persisted as versioned field/validation rows, and exposed through review, correction, and hash-verification endpoints. The bounded local evaluation completes all three included cases with schema-valid results; it is not a production-accuracy claim.
+> **Current status:** The first vertical delivers local accounts, role-based access, private document intake, per-run page-text extraction with OCR evidence, an Ollama-backed structured-extraction path, and a minimal browser review workflow. Extractions are validated deterministically per field, persisted as versioned field/validation rows, and exposed through review, correction, and hash-verification endpoints. The backoffice domain adds submitter/reviewer/admin roles with read access to intake attempts, processing issues, and review cases. The bounded local evaluation completes all three included cases with schema-valid results; it is not a production-accuracy claim.
 
 ## What is implemented
 
-- Local administrator and reviewer accounts with Argon2id password hashing.
+- Local administrator, reviewer, and submitter accounts with Argon2id password hashing.
 - Revocable, server-side sessions using secure cookies and CSRF protection.
 - Administrator-only user management, including protection against disabling or demoting the last active administrator.
 - PDF, JPEG, and PNG invoice intake with a configurable size limit, content-signature checks, SHA-256 metadata, and private local filesystem storage.
@@ -15,6 +15,7 @@ IDPP is an internal accounts-payable platform for receiving invoice documents, m
 - PostgreSQL records for users, sessions, audit events, documents, processing runs, extracted pages, and evidence fragments.
 - Alembic schema migrations and Docker Compose development/test database configurations.
 - Minimal browser workflow for login, invoice upload, processing status, correction preview, and confirmation.
+- Backoffice read endpoints for intake attempts, processing issues, and the reviewer case queue.
 - Deterministic recovery of unambiguous fields and taxes from explicitly labeled extracted text, without overriding provider proposals.
 
 An upload creates a document and processing run, extracts and persists page text/evidence, then asks the configured local Ollama model for structured header and total candidates. Complete evidence with at least one candidate produces a `completed` run; partial page evidence can produce candidates from available pages but ends in `needs_review`. No usable evidence, an empty model response, or an unavailable/invalid provider response also ends in `needs_review`. Each returned candidate cites evidence references resolved to persisted page text or evidence fragments. Candidates are then validated deterministically per field and amount, persisted with an `accepted`, `needs_review`, or `not_found` state, and linked to a canonical validation snapshot. Human corrections create a new versioned processing run that preserves the original extraction. The API does not yet provide document listing/download endpoints.
@@ -126,10 +127,16 @@ See `.env.example` for the local-development variables. The test database has a 
 | `GET` | `/admin/users` | Administrator | Lists user accounts. |
 | `POST` | `/admin/users` | Administrator | Creates a user account. |
 | `PATCH` | `/admin/users/{id}` | Administrator | Updates a user's account, role, or active status. |
+| `GET` | `/intake-attempts` | Authenticated | Lists upload attempts. Submitters see only their own; reviewers and administrators see all. Optional `status` filter and `limit`. |
+| `GET` | `/intake-attempts/{id}` | Authenticated | Returns one upload attempt, including the failed stage, error code, safe display message, and retryability. |
+| `GET` | `/processing-runs/{id}/issues` | Reviewer or administrator | Lists the problems detected for a processing run. |
+| `GET` | `/review-cases` | Reviewer or administrator | Lists review cases. Optional `status` and `assigned_to_me` filters. |
+| `GET` | `/review-cases/{id}` | Reviewer or administrator | Returns one review case together with its processing issues. |
+| `GET` | `/documents` | Reviewer or administrator | Lists processed documents with the submitting user, run summary, and every correction, including whether the corrected value differs from the value the pipeline detected. Supports `limit` and `offset`. |
 
 All state-changing authenticated operations derive the actor from the validated server-side session. The client cannot choose the audit actor.
 
-A ready-to-run Postman collection is included in `postman/` (with the workspace metadata in `.postman/`). It stores session/CSRF values in collection variables and covers the auth, upload, correction, and verification flows.
+A ready-to-run Postman collection is included in `postman/` (with the workspace metadata in `.postman/`). It stores session/CSRF values in collection variables and covers the auth, upload, correction, verification, and backoffice read flows.
 
 ## Authentication and authorization
 
@@ -137,9 +144,20 @@ A ready-to-run Postman collection is included in `postman/` (with the workspace 
 - Session tokens are random, stored in the database as hashes, expire according to `IDPP_SESSION_TTL_SECONDS`, and can be revoked.
 - Session cookies are `Secure` and `HttpOnly`; the session cookie's `SameSite` policy is configurable.
 - Mutating authenticated requests require a valid `X-CSRF-Token`.
-- Administrators manage accounts. Reviewers cannot manage users or roles.
+- Accounts carry one role: `submitter`, `reviewer`, or `admin`.
+- Submitters upload documents and can read only their own intake attempts.
+- Reviewers and administrators read processing issues and review cases.
+- Administrators manage accounts. Reviewers and submitters cannot manage users or roles.
 - Disabling an account revokes its active sessions. The last active administrator cannot be disabled or demoted.
 - Audit events distinguish authenticated human actors from system actions such as initial administrator bootstrap.
+
+## Backoffice domain
+
+- `intake_attempts` records every submission attempt, including failed ones, with channel (`web`, `mobile`, `api`), status, failed stage, error code, a display-safe message, and retryability.
+- `processing_issues` records problems per processing run with stage, severity, code, and a display-safe message. No issue field stores complete invoice text.
+- `review_cases` holds one reviewer queue entry per processing run with status, priority, assigned reviewer, resolution code, and timestamps.
+- `GET /documents` lists processed documents for reviewers and administrators. Each entry reports the submitting user, the latest run, and every correction with its `detected_value`, `corrected_value`, `value_changed` flag, reviewer, and timestamp. A field the pipeline never detected reports `detected_value: null`.
+- The read endpoints above expose these records. The write side — recording attempts, issues, and review cases during ingestion — is not implemented yet.
 
 ## Document intake and storage
 
@@ -189,6 +207,9 @@ The current schema covers:
 - `processing_runs`
 - `extracted_pages`
 - `evidence_fragments`
+- `intake_attempts`
+- `processing_issues`
+- `review_cases`
 
 Schema changes are managed with Alembic. Apply migrations with:
 

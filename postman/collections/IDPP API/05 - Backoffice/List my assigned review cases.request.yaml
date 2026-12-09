@@ -1,0 +1,19 @@
+$kind: http-request
+url: "{{base_url}}/review-cases?assigned_to_me=true"
+method: GET
+headers:
+  Accept: application/json
+  Cookie: idpp_session={{session_token}}
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('200 OK or 403 for submitters', function () {
+        pm.expect([200, 403]).to.include(pm.response.code);
+      });
+      if (pm.response.code === 200) {
+        pm.test('returns a list', function () {
+          pm.expect(pm.response.json()).to.be.an('array');
+        });
+      }
+    language: text/javascript
+order: 5000

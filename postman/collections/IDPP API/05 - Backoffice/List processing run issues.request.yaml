@@ -1,0 +1,20 @@
+$kind: http-request
+url: "{{base_url}}/processing-runs/{{processing_run_id}}/issues"
+method: GET
+headers:
+  Accept: application/json
+  Cookie: idpp_session={{session_token}}
+scripts:
+  - type: afterResponse
+    code: |-
+      // Reviewer or admin only: submitters receive 403.
+      pm.test('200 OK, 403 for submitters, or 404 for an unknown run', function () {
+        pm.expect([200, 403, 404]).to.include(pm.response.code);
+      });
+      if (pm.response.code === 200) {
+        pm.test('returns a list', function () {
+          pm.expect(pm.response.json()).to.be.an('array');
+        });
+      }
+    language: text/javascript
+order: 3000

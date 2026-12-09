@@ -1,0 +1,27 @@
+$kind: http-request
+url: "{{base_url}}/documents?limit=50&offset=0"
+method: GET
+headers:
+  Accept: application/json
+  Cookie: idpp_session={{session_token}}
+scripts:
+  - type: afterResponse
+    code: |-
+      // Reviewer or admin only. Optional query: limit, offset.
+      pm.test('200 OK or 403 for submitters', function () {
+        pm.expect([200, 403]).to.include(pm.response.code);
+      });
+      if (pm.response.code === 200) {
+        var body = pm.response.json();
+        pm.test('returns document entries with correction detail', function () {
+          pm.expect(body).to.be.an('array');
+          body.forEach(function (entry) {
+            pm.expect(entry).to.have.property('submitted_by_username');
+            pm.expect(entry).to.have.property('has_corrections');
+            pm.expect(entry).to.have.property('ai_value_modified');
+            pm.expect(entry.corrections).to.be.an('array');
+          });
+        });
+      }
+    language: text/javascript
+order: 500
