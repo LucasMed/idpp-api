@@ -1,5 +1,10 @@
 $kind: http-request
 url: "{{base_url}}/documents?limit=50&offset=0"
+queryParams:
+  - key: limit
+    value: "50"
+  - key: offset
+    value: "0"
 method: GET
 headers:
   Accept: application/json

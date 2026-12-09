@@ -1,5 +1,8 @@
 $kind: http-request
 url: "{{base_url}}/review-cases?assigned_to_me=true"
+queryParams:
+  - key: assigned_to_me
+    value: "true"
 method: GET
 headers:
   Accept: application/json
