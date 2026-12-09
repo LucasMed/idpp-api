@@ -31,6 +31,7 @@ from idpp.db import Base
 class UserRole(StrEnum):
     ADMIN = "admin"
     REVIEWER = "reviewer"
+    SUBMITTER = "submitter"
 
 
 class ActorType(StrEnum):
@@ -49,6 +50,57 @@ class ProcessingRunStatus(StrEnum):
     NEEDS_REVIEW = "needs_review"
     COMPLETED = "completed"
     FAILED = "failed"
+
+
+class IntakeChannel(StrEnum):
+    WEB = "web"
+    MOBILE = "mobile"
+    API = "api"
+
+
+class IntakeStage(StrEnum):
+    RECEIVE = "receive"
+    VALIDATE = "validate"
+    STORE = "store"
+    EXTRACT = "extract"
+    INVOICE_EXTRACT = "invoice_extract"
+    VALIDATE_INVOICE = "validate_invoice"
+    PERSIST = "persist"
+
+
+class IntakeAttemptStatus(StrEnum):
+    PENDING = "pending"
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+    FAILED = "failed"
+
+
+class ProcessingIssueStage(StrEnum):
+    INTAKE = "intake"
+    TEXT_EXTRACTION = "text_extraction"
+    OCR = "ocr"
+    INVOICE_EXTRACTION = "invoice_extraction"
+    VALIDATION = "validation"
+    PERSISTENCE = "persistence"
+
+
+class ProcessingIssueSeverity(StrEnum):
+    INFO = "info"
+    WARNING = "warning"
+    ERROR = "error"
+
+
+class ReviewCaseStatus(StrEnum):
+    OPEN = "open"
+    IN_REVIEW = "in_review"
+    RESOLVED = "resolved"
+    CANCELLED = "cancelled"
+
+
+class ReviewPriority(StrEnum):
+    LOW = "low"
+    NORMAL = "normal"
+    HIGH = "high"
 
 
 def enum_values(enum_type: type[StrEnum]) -> list[str]:
@@ -79,6 +131,7 @@ class User(Base):
             native_enum=False,
             create_constraint=True,
             values_callable=enum_values,
+            length=32,
         ),
         nullable=False,
     )
@@ -452,3 +505,197 @@ class ValidationResult(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
+
+class IntakeAttempt(Base):
+    """One submission attempt, persisted even when the upload fails."""
+
+    __tablename__ = "intake_attempts"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'accepted', 'rejected', 'failed')",
+            name="ck_intake_attempts_status",
+        ),
+        CheckConstraint(
+            "channel IN ('web', 'mobile', 'api')",
+            name="ck_intake_attempts_channel",
+        ),
+        CheckConstraint(
+            "failed_stage IS NULL OR failed_stage IN ('receive', 'validate', 'store', "
+            "'extract', 'invoice_extract', 'validate_invoice', 'persist')",
+            name="ck_intake_attempts_failed_stage",
+        ),
+        CheckConstraint(
+            "(status = 'accepted' AND document_id IS NOT NULL AND failed_stage IS NULL) "
+            "OR (status <> 'accepted' AND document_id IS NULL)",
+            name="ck_intake_attempts_accepted_document",
+        ),
+        Index("ix_intake_attempts_submitter_created_at", "submitted_by_user_id", "created_at"),
+        Index("ix_intake_attempts_status_created_at", "status", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PostgreSQLUUID(as_uuid=True), primary_key=True, default=uuid4)
+    submitted_by_user_id: Mapped[UUID] = mapped_column(
+        PostgreSQLUUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    document_id: Mapped[UUID | None] = mapped_column(
+        PostgreSQLUUID(as_uuid=True),
+        ForeignKey("documents.id", ondelete="RESTRICT"),
+    )
+    channel: Mapped[IntakeChannel] = mapped_column(
+        Enum(
+            IntakeChannel,
+            name="intake_channel",
+            native_enum=False,
+            create_constraint=True,
+            values_callable=enum_values,
+        ),
+        nullable=False,
+        default=IntakeChannel.WEB,
+    )
+    status: Mapped[IntakeAttemptStatus] = mapped_column(
+        Enum(
+            IntakeAttemptStatus,
+            name="intake_attempt_status",
+            native_enum=False,
+            create_constraint=True,
+            values_callable=enum_values,
+        ),
+        nullable=False,
+        default=IntakeAttemptStatus.PENDING,
+    )
+    failed_stage: Mapped[IntakeStage | None] = mapped_column(
+        Enum(
+            IntakeStage,
+            name="intake_stage",
+            native_enum=False,
+            create_constraint=True,
+            values_callable=enum_values,
+        ),
+    )
+    error_code: Mapped[str | None] = mapped_column(String(60))
+    display_message: Mapped[str | None] = mapped_column(Text)
+    retryable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    original_filename: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ProcessingIssue(Base):
+    """A problem detected while processing one run, without invoice text."""
+
+    __tablename__ = "processing_issues"
+    __table_args__ = (
+        CheckConstraint(
+            "stage IN ('intake', 'text_extraction', 'ocr', 'invoice_extraction', "
+            "'validation', 'persistence')",
+            name="ck_processing_issues_stage",
+        ),
+        CheckConstraint(
+            "severity IN ('info', 'warning', 'error')",
+            name="ck_processing_issues_severity",
+        ),
+        Index("ix_processing_issues_run_created_at", "processing_run_id", "created_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PostgreSQLUUID(as_uuid=True), primary_key=True, default=uuid4)
+    processing_run_id: Mapped[UUID] = mapped_column(
+        PostgreSQLUUID(as_uuid=True),
+        ForeignKey("processing_runs.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    stage: Mapped[ProcessingIssueStage] = mapped_column(
+        Enum(
+            ProcessingIssueStage,
+            name="processing_issue_stage",
+            native_enum=False,
+            create_constraint=True,
+            values_callable=enum_values,
+        ),
+        nullable=False,
+    )
+    severity: Mapped[ProcessingIssueSeverity] = mapped_column(
+        Enum(
+            ProcessingIssueSeverity,
+            name="processing_issue_severity",
+            native_enum=False,
+            create_constraint=True,
+            values_callable=enum_values,
+        ),
+        nullable=False,
+    )
+    code: Mapped[str] = mapped_column(String(60), nullable=False)
+    message: Mapped[str | None] = mapped_column(Text)
+    retryable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class ReviewCase(Base):
+    """The reviewer queue entry for one processing run that needs attention."""
+
+    __tablename__ = "review_cases"
+    __table_args__ = (
+        UniqueConstraint("processing_run_id", name="uq_review_cases_run"),
+        CheckConstraint(
+            "status IN ('open', 'in_review', 'resolved', 'cancelled')",
+            name="ck_review_cases_status",
+        ),
+        CheckConstraint(
+            "priority IN ('low', 'normal', 'high')",
+            name="ck_review_cases_priority",
+        ),
+        CheckConstraint(
+            "(status = 'resolved' AND resolved_at IS NOT NULL) "
+            "OR (status <> 'resolved' AND resolved_at IS NULL)",
+            name="ck_review_cases_resolved_timestamp",
+        ),
+        Index("ix_review_cases_status_priority_created_at", "status", "priority", "created_at"),
+        Index("ix_review_cases_assignee_status", "assigned_reviewer_user_id", "status"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PostgreSQLUUID(as_uuid=True), primary_key=True, default=uuid4)
+    processing_run_id: Mapped[UUID] = mapped_column(
+        PostgreSQLUUID(as_uuid=True),
+        ForeignKey("processing_runs.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    status: Mapped[ReviewCaseStatus] = mapped_column(
+        Enum(
+            ReviewCaseStatus,
+            name="review_case_status",
+            native_enum=False,
+            create_constraint=True,
+            values_callable=enum_values,
+        ),
+        nullable=False,
+        default=ReviewCaseStatus.OPEN,
+    )
+    priority: Mapped[ReviewPriority] = mapped_column(
+        Enum(
+            ReviewPriority,
+            name="review_priority",
+            native_enum=False,
+            create_constraint=True,
+            values_callable=enum_values,
+        ),
+        nullable=False,
+        default=ReviewPriority.NORMAL,
+    )
+    assigned_reviewer_user_id: Mapped[UUID | None] = mapped_column(
+        PostgreSQLUUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+    )
+    resolution_code: Mapped[str | None] = mapped_column(String(60))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
