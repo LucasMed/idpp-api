@@ -1,1086 +1,1171 @@
 {
- "info": {
-  "name": "IDPP API",
-  "description": "Postman collection for the IDPP (Internal invoice document processing platform) FastAPI endpoints.\n\nRun the requests in order, or use the Collection Runner. The auth requests save everything later requests need into collection variables:\n\n1. GET /auth/login-csrf saves the pre-login CSRF token and the idpp_login_nonce cookie value.\n2. POST /auth/login saves the idpp_session cookie value and the session CSRF token (it also refreshes the pre-login CSRF token automatically, so it works when run alone).\n3. Authenticated requests send the session with an explicit Cookie header and send X-CSRF-Token on mutating requests.\n\nWhy the explicit Cookie header: the API sets every cookie with the Secure attribute, and Postman does not send Secure cookies over http://localhost. This collection captures cookie values in collection variables and sends them with an explicit Cookie header instead of relying on Postman's cookie jar.\n\nBefore running:\n- Set admin_username and admin_password to an existing administrator account.\n- Set upload_file to an absolute path of a PDF/PNG/JPEG, or pick the file manually in POST /documents. POST /documents needs a local Ollama instance for structured extraction; otherwise it returns 503 after persisting the run.\n- After POST /documents saves `processing_run_id`, you can verify the run or submit a human correction from 04 - Processing runs.\n- POST /admin/users returns 409 if postman_reviewer already exists. Change new_username between runs.\n\nCollection variables can be edited in the collection's Variables tab. No environment file is required.",
-  "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
- },
- "item": [
-  {
-   "name": "00 - Health",
-   "item": [
-    {
-     "name": "Health check",
-     "event": [
-      {
-       "listen": "test",
-       "script": {
-        "type": "text/javascript",
-        "exec": [
-         "pm.test('200 OK', function () {",
-         "  pm.response.to.have.status(200);",
-         "});",
-         "pm.test('status is ok', function () {",
-         "  pm.expect(pm.response.json().status).to.eql('ok');",
-         "});"
-        ]
-       }
-      }
-     ],
-     "request": {
-      "method": "GET",
-      "header": [
-       {
-        "key": "Accept",
-        "value": "application/json"
-       }
-      ],
-      "url": "{{base_url}}/healthz"
-     },
-     "response": []
-    }
-   ]
-  },
-  {
-   "name": "01 - Auth",
-   "item": [
-    {
-     "name": "Login CSRF (save token + nonce cookie)",
-     "event": [
-      {
-       "listen": "test",
-       "script": {
-        "type": "text/javascript",
-        "exec": [
-         "pm.test('200 OK', function () {",
-         "  pm.response.to.have.status(200);",
-         "});",
-         "",
-         "var body = pm.response.json();",
-         "pm.collectionVariables.set('login_csrf_token', body.csrf_token);",
-         "",
-         "var nonce;",
-         "try {",
-         "  if (pm.response.cookies && pm.response.cookies.has('idpp_login_nonce')) {",
-         "    nonce = pm.response.cookies.get('idpp_login_nonce');",
-         "  }",
-         "} catch (e) {}",
-         "if (!nonce) {",
-         "  var raw = pm.response.headers.get('Set-Cookie') || '';",
-         "  var match = raw.match(/idpp_login_nonce=([^;]+)/);",
-         "  nonce = match ? match[1] : undefined;",
-         "}",
-         "if (nonce) pm.collectionVariables.set('login_nonce', nonce);",
-         "",
-         "pm.test('login CSRF token captured', function () {",
-         "  pm.expect(!!pm.collectionVariables.get('login_csrf_token')).to.be.true;",
-         "});",
-         "pm.test('login nonce cookie captured', function () {",
-         "  pm.expect(!!pm.collectionVariables.get('login_nonce')).to.be.true;",
-         "});"
-        ]
-       }
-      }
-     ],
-     "request": {
-      "method": "GET",
-      "header": [
-       {
-        "key": "Accept",
-        "value": "application/json"
-       }
-      ],
-      "url": "{{base_url}}/auth/login-csrf"
-     },
-     "response": []
+    "info": {
+        "name": "IDPP API",
+        "description": "Postman collection for the IDPP (Internal invoice document processing platform) FastAPI endpoints.\n\nRun the requests in order, or use the Collection Runner. The auth requests save everything later requests need into collection variables:\n\n1. GET /auth/login-csrf saves the pre-login CSRF token and the idpp_login_nonce cookie value.\n2. POST /auth/login saves the idpp_session cookie value and the session CSRF token (it also refreshes the pre-login CSRF token automatically, so it works when run alone).\n3. Authenticated requests send the session with an explicit Cookie header and send X-CSRF-Token on mutating requests.\n\nWhy the explicit Cookie header: the API sets every cookie with the Secure attribute, and Postman does not send Secure cookies over http://localhost. This collection captures cookie values in collection variables and sends them with an explicit Cookie header instead of relying on Postman's cookie jar.\n\nBefore running:\n- Set admin_username and admin_password to an existing administrator account.\n- Set upload_file to an absolute path of a PDF/PNG/JPEG, or pick the file manually in POST /documents. POST /documents needs a local Ollama instance for structured extraction; otherwise it returns 503 after persisting the run.\n- After POST /documents saves `processing_run_id`, you can verify the run or submit a human correction from 04 - Processing runs.\n- POST /admin/users returns 409 if postman_reviewer already exists. Change new_username between runs.\n\nCollection variables can be edited in the collection's Variables tab. No environment file is required.",
+        "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
     },
-    {
-     "name": "Login (save session + CSRF token)",
-     "event": [
-      {
-       "listen": "prerequest",
-       "script": {
-        "type": "text/javascript",
-        "exec": [
-         "// Refresh the pre-login CSRF token and nonce cookie so this request also works when run alone.",
-         "pm.sendRequest({",
-         "  url: pm.collectionVariables.get('base_url') + '/auth/login-csrf',",
-         "  method: 'GET',",
-         "  header: { Accept: 'application/json' }",
-         "}, function (error, response) {",
-         "  if (error || !response) {",
-         "    console.error('Could not fetch /auth/login-csrf: ' + error);",
-         "    return;",
-         "  }",
-         "  try {",
-         "    var token = response.json().csrf_token;",
-         "    if (token) pm.collectionVariables.set('login_csrf_token', token);",
-         "  } catch (e) {",
-         "    console.error('Invalid /auth/login-csrf JSON body');",
-         "  }",
-         "  var raw = response.headers.get('Set-Cookie') || '';",
-         "  var match = raw.match(/idpp_login_nonce=([^;]+)/);",
-         "  if (match) pm.collectionVariables.set('login_nonce', match[1]);",
-         "});"
-        ]
-       }
-      },
-      {
-       "listen": "test",
-       "script": {
-        "type": "text/javascript",
-        "exec": [
-         "pm.test('200 OK', function () {",
-         "  pm.response.to.have.status(200);",
-         "});",
-         "",
-         "if (pm.response.code === 200) {",
-         "  var body = pm.response.json();",
-         "  pm.collectionVariables.set('csrf_token', body.csrf_token);",
-         "  if (body.user && body.user.id) pm.collectionVariables.set('session_user_id', body.user.id);",
-         "",
-         "  var session;",
-         "  try {",
-         "    if (pm.response.cookies && pm.response.cookies.has('idpp_session')) {",
-         "      session = pm.response.cookies.get('idpp_session');",
-         "    }",
-         "  } catch (e) {}",
-         "  if (!session) {",
-         "    var raw = pm.response.headers.get('Set-Cookie') || '';",
-         "    var match = raw.match(/idpp_session=([^;]+)/);",
-         "    session = match ? match[1] : undefined;",
-         "  }",
-         "  if (session) pm.collectionVariables.set('session_token', session);",
-         "",
-         "  // The server deletes the pre-login nonce after a successful login.",
-         "  pm.collectionVariables.set('login_nonce', '');",
-         "  pm.collectionVariables.set('login_csrf_token', '');",
-         "",
-         "  pm.test('session cookie captured', function () {",
-         "    pm.expect(!!session).to.be.true;",
-         "  });",
-         "  pm.test('session CSRF token captured', function () {",
-         "    pm.expect(!!pm.collectionVariables.get('csrf_token')).to.be.true;",
-         "  });",
-         "}"
-        ]
-       }
-      }
-     ],
-     "request": {
-      "method": "POST",
-      "header": [
-       {
-        "key": "Accept",
-        "value": "application/json"
-       },
-       {
-        "key": "Content-Type",
-        "value": "application/json"
-       },
-       {
-        "key": "X-CSRF-Token",
-        "value": "{{login_csrf_token}}"
-       },
-       {
-        "key": "Cookie",
-        "value": "idpp_login_nonce={{login_nonce}}"
-       }
-      ],
-      "body": {
-       "mode": "raw",
-       "raw": "{\n  \"username\": \"{{admin_username}}\",\n  \"password\": \"{{admin_password}}\"\n}",
-       "options": {
-        "raw": {
-         "language": "json"
-        }
-       }
-      },
-      "url": "{{base_url}}/auth/login"
-     },
-     "response": []
-    },
-    {
-     "name": "Current user",
-     "event": [
-      {
-       "listen": "test",
-       "script": {
-        "type": "text/javascript",
-        "exec": [
-         "pm.test('200 OK', function () {",
-         "  pm.response.to.have.status(200);",
-         "});",
-         "if (pm.response.code === 200) {",
-         "  var body = pm.response.json();",
-         "  if (body.id) pm.collectionVariables.set('session_user_id', body.id);",
-         "  pm.test('has username and role', function () {",
-         "    pm.expect(body.username).to.be.a('string');",
-         "    pm.expect(['admin', 'reviewer']).to.include(body.role);",
-         "  });",
-         "}"
-        ]
-       }
-      }
-     ],
-     "request": {
-      "method": "GET",
-      "header": [
-       {
-        "key": "Accept",
-        "value": "application/json"
-       },
-       {
-        "key": "Cookie",
-        "value": "idpp_session={{session_token}}"
-       }
-      ],
-      "url": "{{base_url}}/auth/me"
-     },
-     "response": []
-    },
-    {
-     "name": "Refresh session CSRF token",
-     "event": [
-      {
-       "listen": "test",
-       "script": {
-        "type": "text/javascript",
-        "exec": [
-         "pm.test('200 OK', function () {",
-         "  pm.response.to.have.status(200);",
-         "});",
-         "if (pm.response.code === 200) {",
-         "  var body = pm.response.json();",
-         "  pm.collectionVariables.set('csrf_token', body.csrf_token);",
-         "  pm.test('csrf token captured', function () {",
-         "    pm.expect(!!pm.collectionVariables.get('csrf_token')).to.be.true;",
-         "  });",
-         "}"
-        ]
-       }
-      }
-     ],
-     "request": {
-      "method": "GET",
-      "header": [
-       {
-        "key": "Accept",
-        "value": "application/json"
-       },
-       {
-        "key": "Cookie",
-        "value": "idpp_session={{session_token}}"
-       }
-      ],
-      "url": "{{base_url}}/auth/csrf"
-     },
-     "response": []
-    },
-    {
-     "name": "Logout",
-     "event": [
-      {
-       "listen": "test",
-       "script": {
-        "type": "text/javascript",
-        "exec": [
-         "pm.test('204 No Content', function () {",
-         "  pm.response.to.have.status(204);",
-         "});",
-         "pm.collectionVariables.set('session_token', '');",
-         "pm.collectionVariables.set('csrf_token', '');"
-        ]
-       }
-      }
-     ],
-     "request": {
-      "method": "POST",
-      "header": [
-       {
-        "key": "X-CSRF-Token",
-        "value": "{{csrf_token}}"
-       },
-       {
-        "key": "Cookie",
-        "value": "idpp_session={{session_token}}"
-       }
-      ],
-      "url": "{{base_url}}/auth/logout"
-     },
-     "response": []
-    }
-   ]
-  },
-  {
-   "name": "02 - Admin users",
-   "item": [
-    {
-     "name": "List users",
-     "event": [
-      {
-       "listen": "test",
-       "script": {
-        "type": "text/javascript",
-        "exec": [
-         "pm.test('200 OK', function () {",
-         "  pm.response.to.have.status(200);",
-         "});",
-         "pm.test('returns an array', function () {",
-         "  pm.expect(pm.response.json()).to.be.an('array');",
-         "});"
-        ]
-       }
-      }
-     ],
-     "request": {
-      "method": "GET",
-      "header": [
-       {
-        "key": "Accept",
-        "value": "application/json"
-       },
-       {
-        "key": "Cookie",
-        "value": "idpp_session={{session_token}}"
-       }
-      ],
-      "url": "{{base_url}}/admin/users"
-     },
-     "response": []
-    },
-    {
-     "name": "Create user (save target id)",
-     "event": [
-      {
-       "listen": "test",
-       "script": {
-        "type": "text/javascript",
-        "exec": [
-         "pm.test('201 Created', function () {",
-         "  pm.response.to.have.status(201);",
-         "});",
-         "if (pm.response.code === 201) {",
-         "  var body = pm.response.json();",
-         "  if (body.id) pm.collectionVariables.set('target_user_id', body.id);",
-         "  pm.test('target user id captured', function () {",
-         "    pm.expect(!!pm.collectionVariables.get('target_user_id')).to.be.true;",
-         "  });",
-         "}"
-        ]
-       }
-      }
-     ],
-     "request": {
-      "method": "POST",
-      "header": [
-       {
-        "key": "Accept",
-        "value": "application/json"
-       },
-       {
-        "key": "Content-Type",
-        "value": "application/json"
-       },
-       {
-        "key": "X-CSRF-Token",
-        "value": "{{csrf_token}}"
-       },
-       {
-        "key": "Cookie",
-        "value": "idpp_session={{session_token}}"
-       }
-      ],
-      "body": {
-       "mode": "raw",
-       "raw": "{\n  \"username\": \"{{new_username}}\",\n  \"password\": \"{{new_password}}\",\n  \"role\": \"{{new_role}}\"\n}",
-       "options": {
-        "raw": {
-         "language": "json"
-        }
-       }
-      },
-      "url": "{{base_url}}/admin/users"
-     },
-     "response": []
-    },
-    {
-     "name": "Update user (role / active)",
-     "event": [
-      {
-       "listen": "test",
-       "script": {
-        "type": "text/javascript",
-        "exec": [
-         "pm.test('200 OK', function () {",
-         "  pm.response.to.have.status(200);",
-         "});",
-         "if (pm.response.code === 200) {",
-         "  var body = pm.response.json();",
-         "  if (body.id) pm.collectionVariables.set('target_user_id', body.id);",
-         "}"
-        ]
-       }
-      }
-     ],
-     "request": {
-      "method": "PATCH",
-      "header": [
-       {
-        "key": "Accept",
-        "value": "application/json"
-       },
-       {
-        "key": "Content-Type",
-        "value": "application/json"
-       },
-       {
-        "key": "X-CSRF-Token",
-        "value": "{{csrf_token}}"
-       },
-       {
-        "key": "Cookie",
-        "value": "idpp_session={{session_token}}"
-       }
-      ],
-      "body": {
-       "mode": "raw",
-       "raw": "{\n  \"role\": \"{{patched_role}}\",\n  \"is_active\": {{patched_is_active}}\n}",
-       "options": {
-        "raw": {
-         "language": "json"
-        }
-       }
-      },
-      "url": "{{base_url}}/admin/users/{{target_user_id}}"
-     },
-     "response": []
-    }
-   ]
-  },
-  {
-   "name": "03 - Documents",
-   "item": [
-    {
-     "name": "Upload document (extract invoice candidates)",
-     "event": [
-      {
-       "listen": "test",
-       "script": {
-        "type": "text/javascript",
-        "exec": [
-         "// 503 means the provider (local Ollama) is unavailable; the request itself is valid.",
-         "pm.test('201 Created (or 503 when Ollama is unavailable)', function () {",
-         "  pm.expect([201, 503]).to.include(pm.response.code);",
-         "});",
-         "if (pm.response.code === 201) {",
-         "  var body = pm.response.json();",
-         "  pm.collectionVariables.set('document_id', body.id);",
-         "  pm.collectionVariables.set('processing_run_id', body.processing_run_id);",
-         "  pm.collectionVariables.set('intake_attempt_id', body.intake_attempt_id);",
-         "  pm.test('returns document + run identifiers', function () {",
-         "    pm.expect(body.id).to.be.a('string');",
-         "    pm.expect(body.processing_run_id).to.be.a('string');",
-         "    pm.expect(body.status).to.be.oneOf(['completed', 'needs_review']);",
-         "  });",
-         "}"
-        ]
-       }
-      }
-     ],
-     "request": {
-      "method": "POST",
-      "header": [
-       {
-        "key": "Accept",
-        "value": "application/json"
-       },
-       {
-        "key": "X-CSRF-Token",
-        "value": "{{csrf_token}}"
-       },
-       {
-        "key": "Cookie",
-        "value": "idpp_session={{session_token}}"
-       }
-      ],
-      "body": {
-       "mode": "formdata",
-       "formdata": [
+    "item": [
         {
-         "key": "file",
-         "type": "file",
-         "src": "{{upload_file}}",
-         "description": "PDF, PNG or JPEG. If Postman cannot resolve the variable path, select the file manually."
-        }
-       ]
-      },
-      "url": "{{base_url}}/documents?channel=web"
-     },
-     "response": []
-    },
-    {
-     "name": "Upload document needing review",
-     "event": [
-      {
-       "listen": "test",
-       "script": {
-        "type": "text/javascript",
-        "exec": [
-         "// The review fixture has no issuer tax id and incoherent totals, so the run",
-         "// stays in needs_review and the backoffice opens a review case.",
-         "pm.test('201 Created (or 503 when Ollama is unavailable)', function () {",
-         "  pm.expect([201, 503]).to.include(pm.response.code);",
-         "});",
-         "if (pm.response.code === 201) {",
-         "  var body = pm.response.json();",
-         "  pm.collectionVariables.set('document_id', body.id);",
-         "  pm.collectionVariables.set('processing_run_id', body.processing_run_id);",
-         "  pm.collectionVariables.set('intake_attempt_id', body.intake_attempt_id);",
-         "  pm.test('the run needs human review', function () {",
-         "    pm.expect(body.status).to.eql('needs_review');",
-         "    pm.expect(body.validation.outcome).to.eql('needs_review');",
-         "    pm.expect(body.intake_attempt_id).to.be.a('string');",
-         "  });",
-         "}"
-        ]
-       }
-      }
-     ],
-     "request": {
-      "method": "POST",
-      "header": [
-       {
-        "key": "Accept",
-        "value": "application/json"
-       },
-       {
-        "key": "X-CSRF-Token",
-        "value": "{{csrf_token}}"
-       },
-       {
-        "key": "Cookie",
-        "value": "idpp_session={{session_token}}"
-       }
-      ],
-      "body": {
-       "mode": "formdata",
-       "formdata": [
+            "name": "00 - Health",
+            "item": [
+                {
+                    "name": "Health check",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('200 OK', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "});",
+                                    "pm.test('status is ok', function () {",
+                                    "  pm.expect(pm.response.json().status).to.eql('ok');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": "{{base_url}}/healthz"
+                    },
+                    "response": []
+                }
+            ]
+        },
         {
-         "key": "file",
-         "type": "file",
-         "src": "{{review_upload_file}}",
-         "description": "PDF, PNG or JPEG. If Postman cannot resolve the variable path, select the file manually."
+            "name": "01 - Auth",
+            "item": [
+                {
+                    "name": "Login CSRF (save token + nonce cookie)",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('200 OK', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "});",
+                                    "",
+                                    "var body = pm.response.json();",
+                                    "pm.collectionVariables.set('login_csrf_token', body.csrf_token);",
+                                    "",
+                                    "var nonce;",
+                                    "try {",
+                                    "  if (pm.response.cookies && pm.response.cookies.has('idpp_login_nonce')) {",
+                                    "    nonce = pm.response.cookies.get('idpp_login_nonce');",
+                                    "  }",
+                                    "} catch (e) {}",
+                                    "if (!nonce) {",
+                                    "  var raw = pm.response.headers.get('Set-Cookie') || '';",
+                                    "  var match = raw.match(/idpp_login_nonce=([^;]+)/);",
+                                    "  nonce = match ? match[1] : undefined;",
+                                    "}",
+                                    "if (nonce) pm.collectionVariables.set('login_nonce', nonce);",
+                                    "",
+                                    "pm.test('login CSRF token captured', function () {",
+                                    "  pm.expect(!!pm.collectionVariables.get('login_csrf_token')).to.be.true;",
+                                    "});",
+                                    "pm.test('login nonce cookie captured', function () {",
+                                    "  pm.expect(!!pm.collectionVariables.get('login_nonce')).to.be.true;",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": "{{base_url}}/auth/login-csrf"
+                    },
+                    "response": []
+                },
+                {
+                    "name": "Login (save session + CSRF token)",
+                    "event": [
+                        {
+                            "listen": "prerequest",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "// Refresh the pre-login CSRF token and nonce cookie so this request also works when run alone.",
+                                    "pm.sendRequest({",
+                                    "  url: pm.collectionVariables.get('base_url') + '/auth/login-csrf',",
+                                    "  method: 'GET',",
+                                    "  header: { Accept: 'application/json' }",
+                                    "}, function (error, response) {",
+                                    "  if (error || !response) {",
+                                    "    console.error('Could not fetch /auth/login-csrf: ' + error);",
+                                    "    return;",
+                                    "  }",
+                                    "  try {",
+                                    "    var token = response.json().csrf_token;",
+                                    "    if (token) pm.collectionVariables.set('login_csrf_token', token);",
+                                    "  } catch (e) {",
+                                    "    console.error('Invalid /auth/login-csrf JSON body');",
+                                    "  }",
+                                    "  var raw = response.headers.get('Set-Cookie') || '';",
+                                    "  var match = raw.match(/idpp_login_nonce=([^;]+)/);",
+                                    "  if (match) pm.collectionVariables.set('login_nonce', match[1]);",
+                                    "});"
+                                ]
+                            }
+                        },
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('200 OK', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "});",
+                                    "",
+                                    "if (pm.response.code === 200) {",
+                                    "  var body = pm.response.json();",
+                                    "  pm.collectionVariables.set('csrf_token', body.csrf_token);",
+                                    "  if (body.user && body.user.id) pm.collectionVariables.set('session_user_id', body.user.id);",
+                                    "",
+                                    "  var session;",
+                                    "  try {",
+                                    "    if (pm.response.cookies && pm.response.cookies.has('idpp_session')) {",
+                                    "      session = pm.response.cookies.get('idpp_session');",
+                                    "    }",
+                                    "  } catch (e) {}",
+                                    "  if (!session) {",
+                                    "    var raw = pm.response.headers.get('Set-Cookie') || '';",
+                                    "    var match = raw.match(/idpp_session=([^;]+)/);",
+                                    "    session = match ? match[1] : undefined;",
+                                    "  }",
+                                    "  if (session) pm.collectionVariables.set('session_token', session);",
+                                    "",
+                                    "  // The server deletes the pre-login nonce after a successful login.",
+                                    "  pm.collectionVariables.set('login_nonce', '');",
+                                    "  pm.collectionVariables.set('login_csrf_token', '');",
+                                    "",
+                                    "  pm.test('session cookie captured', function () {",
+                                    "    pm.expect(!!session).to.be.true;",
+                                    "  });",
+                                    "  pm.test('session CSRF token captured', function () {",
+                                    "    pm.expect(!!pm.collectionVariables.get('csrf_token')).to.be.true;",
+                                    "  });",
+                                    "}"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{login_csrf_token}}"
+                            },
+                            {
+                                "key": "Cookie",
+                                "value": "idpp_login_nonce={{login_nonce}}"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"username\": \"{{admin_username}}\",\n  \"password\": \"{{admin_password}}\"\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        },
+                        "url": "{{base_url}}/auth/login"
+                    },
+                    "response": []
+                },
+                {
+                    "name": "Current user",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('200 OK', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "});",
+                                    "if (pm.response.code === 200) {",
+                                    "  var body = pm.response.json();",
+                                    "  if (body.id) pm.collectionVariables.set('session_user_id', body.id);",
+                                    "  pm.test('has username and role', function () {",
+                                    "    pm.expect(body.username).to.be.a('string');",
+                                    "    pm.expect(['admin', 'reviewer']).to.include(body.role);",
+                                    "  });",
+                                    "}"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Cookie",
+                                "value": "idpp_session={{session_token}}"
+                            }
+                        ],
+                        "url": "{{base_url}}/auth/me"
+                    },
+                    "response": []
+                },
+                {
+                    "name": "Refresh session CSRF token",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('200 OK', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "});",
+                                    "if (pm.response.code === 200) {",
+                                    "  var body = pm.response.json();",
+                                    "  pm.collectionVariables.set('csrf_token', body.csrf_token);",
+                                    "  pm.test('csrf token captured', function () {",
+                                    "    pm.expect(!!pm.collectionVariables.get('csrf_token')).to.be.true;",
+                                    "  });",
+                                    "}"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Cookie",
+                                "value": "idpp_session={{session_token}}"
+                            }
+                        ],
+                        "url": "{{base_url}}/auth/csrf"
+                    },
+                    "response": []
+                },
+                {
+                    "name": "Logout",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('204 No Content', function () {",
+                                    "  pm.response.to.have.status(204);",
+                                    "});",
+                                    "pm.collectionVariables.set('session_token', '');",
+                                    "pm.collectionVariables.set('csrf_token', '');"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrf_token}}"
+                            },
+                            {
+                                "key": "Cookie",
+                                "value": "idpp_session={{session_token}}"
+                            }
+                        ],
+                        "url": "{{base_url}}/auth/logout"
+                    },
+                    "response": []
+                }
+            ]
+        },
+        {
+            "name": "02 - Admin users",
+            "item": [
+                {
+                    "name": "List users",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('200 OK', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "});",
+                                    "pm.test('returns an array', function () {",
+                                    "  pm.expect(pm.response.json()).to.be.an('array');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Cookie",
+                                "value": "idpp_session={{session_token}}"
+                            }
+                        ],
+                        "url": "{{base_url}}/admin/users"
+                    },
+                    "response": []
+                },
+                {
+                    "name": "Create user (save target id)",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('201 Created', function () {",
+                                    "  pm.response.to.have.status(201);",
+                                    "});",
+                                    "if (pm.response.code === 201) {",
+                                    "  var body = pm.response.json();",
+                                    "  if (body.id) pm.collectionVariables.set('target_user_id', body.id);",
+                                    "  pm.test('target user id captured', function () {",
+                                    "    pm.expect(!!pm.collectionVariables.get('target_user_id')).to.be.true;",
+                                    "  });",
+                                    "}"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrf_token}}"
+                            },
+                            {
+                                "key": "Cookie",
+                                "value": "idpp_session={{session_token}}"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"username\": \"{{new_username}}\",\n  \"password\": \"{{new_password}}\",\n  \"role\": \"{{new_role}}\"\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        },
+                        "url": "{{base_url}}/admin/users"
+                    },
+                    "response": []
+                },
+                {
+                    "name": "Update user (role / active)",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('200 OK', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "});",
+                                    "if (pm.response.code === 200) {",
+                                    "  var body = pm.response.json();",
+                                    "  if (body.id) pm.collectionVariables.set('target_user_id', body.id);",
+                                    "}"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "PATCH",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrf_token}}"
+                            },
+                            {
+                                "key": "Cookie",
+                                "value": "idpp_session={{session_token}}"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"role\": \"{{patched_role}}\",\n  \"is_active\": {{patched_is_active}}\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        },
+                        "url": "{{base_url}}/admin/users/{{target_user_id}}"
+                    },
+                    "response": []
+                }
+            ]
+        },
+        {
+            "name": "03 - Documents",
+            "item": [
+                {
+                    "name": "Upload document (extract invoice candidates)",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "// 503 means the provider (local Ollama) is unavailable; the request itself is valid.",
+                                    "pm.test('201 Created (or 503 when Ollama is unavailable)', function () {",
+                                    "  pm.expect([201, 503]).to.include(pm.response.code);",
+                                    "});",
+                                    "if (pm.response.code === 201) {",
+                                    "  var body = pm.response.json();",
+                                    "  pm.collectionVariables.set('document_id', body.id);",
+                                    "  pm.collectionVariables.set('processing_run_id', body.processing_run_id);",
+                                    "  pm.collectionVariables.set('intake_attempt_id', body.intake_attempt_id);",
+                                    "  pm.test('returns document + run identifiers', function () {",
+                                    "    pm.expect(body.id).to.be.a('string');",
+                                    "    pm.expect(body.processing_run_id).to.be.a('string');",
+                                    "    pm.expect(body.status).to.be.oneOf(['completed', 'needs_review']);",
+                                    "  });",
+                                    "}"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrf_token}}"
+                            },
+                            {
+                                "key": "Cookie",
+                                "value": "idpp_session={{session_token}}"
+                            }
+                        ],
+                        "body": {
+                            "mode": "formdata",
+                            "formdata": [
+                                {
+                                    "key": "file",
+                                    "type": "file",
+                                    "src": "{{upload_file}}",
+                                    "description": "PDF, PNG or JPEG. If Postman cannot resolve the variable path, select the file manually."
+                                }
+                            ]
+                        },
+                        "url": "{{base_url}}/documents?channel=web"
+                    },
+                    "response": []
+                },
+                {
+                    "name": "Upload document needing review",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "// The review fixture has no issuer tax id and incoherent totals, so the run",
+                                    "// stays in needs_review and the backoffice opens a review case.",
+                                    "pm.test('201 Created (or 503 when Ollama is unavailable)', function () {",
+                                    "  pm.expect([201, 503]).to.include(pm.response.code);",
+                                    "});",
+                                    "if (pm.response.code === 201) {",
+                                    "  var body = pm.response.json();",
+                                    "  pm.collectionVariables.set('document_id', body.id);",
+                                    "  pm.collectionVariables.set('processing_run_id', body.processing_run_id);",
+                                    "  pm.collectionVariables.set('intake_attempt_id', body.intake_attempt_id);",
+                                    "  pm.test('the run needs human review', function () {",
+                                    "    pm.expect(body.status).to.eql('needs_review');",
+                                    "    pm.expect(body.validation.outcome).to.eql('needs_review');",
+                                    "    pm.expect(body.intake_attempt_id).to.be.a('string');",
+                                    "  });",
+                                    "}"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrf_token}}"
+                            },
+                            {
+                                "key": "Cookie",
+                                "value": "idpp_session={{session_token}}"
+                            }
+                        ],
+                        "body": {
+                            "mode": "formdata",
+                            "formdata": [
+                                {
+                                    "key": "file",
+                                    "type": "file",
+                                    "src": "{{review_upload_file}}",
+                                    "description": "PDF, PNG or JPEG. If Postman cannot resolve the variable path, select the file manually."
+                                }
+                            ]
+                        },
+                        "url": "{{base_url}}/documents?channel=web"
+                    },
+                    "response": []
+                }
+            ]
+        },
+        {
+            "name": "04 - Processing runs",
+            "item": [
+                {
+                    "name": "Verify processing run",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('200 OK', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "});",
+                                    "if (pm.response.code === 200) {",
+                                    "  var body = pm.response.json();",
+                                    "  pm.test('returns verification flags', function () {",
+                                    "    pm.expect(body.processing_run_id).to.be.a('string');",
+                                    "    pm.expect(body).to.have.property('validation_verified');",
+                                    "    pm.expect(body).to.have.property('manifest_verified');",
+                                    "  });",
+                                    "}"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Cookie",
+                                "value": "idpp_session={{session_token}}"
+                            }
+                        ],
+                        "url": "{{base_url}}/processing-runs/{{processing_run_id}}/verification"
+                    },
+                    "response": []
+                },
+                {
+                    "name": "Correct invoice field (save correction run)",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('201 Created', function () {",
+                                    "  pm.response.to.have.status(201);",
+                                    "});",
+                                    "if (pm.response.code === 201) {",
+                                    "  var body = pm.response.json();",
+                                    "  pm.collectionVariables.set('correction_run_id', body.processing_run_id);",
+                                    "  pm.test('returns versioned correction run', function () {",
+                                    "    pm.expect(body.parent_run_id).to.be.a('string');",
+                                    "    pm.expect(body.status).to.be.oneOf(['completed', 'needs_review']);",
+                                    "    pm.expect(body.validation_sha256).to.be.a('string');",
+                                    "  });",
+                                    "}"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrf_token}}"
+                            },
+                            {
+                                "key": "Cookie",
+                                "value": "idpp_session={{session_token}}"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\\n  \\\"field\\\": \\\"{{correction_field}}\\\",\\n  \\\"value\\\": \\\"{{correction_value}}\\\",\\n  \\\"source\\\": \\\"{{correction_source}}\\\"\\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        },
+                        "url": "{{base_url}}/processing-runs/{{processing_run_id}}/corrections"
+                    },
+                    "response": []
+                }
+            ]
+        },
+        {
+            "name": "05 - Backoffice",
+            "item": [
+                {
+                    "name": "List processed documents (submitters + corrections)",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "// Reviewer or admin only. Optional query: limit, offset.",
+                                    "pm.test('200 OK or 403 for submitters', function () {",
+                                    "  pm.expect([200, 403]).to.include(pm.response.code);",
+                                    "});",
+                                    "if (pm.response.code === 200) {",
+                                    "  var body = pm.response.json();",
+                                    "  pm.test('returns document entries with correction detail', function () {",
+                                    "    pm.expect(body).to.be.an('array');",
+                                    "    body.forEach(function (entry) {",
+                                    "      pm.expect(entry).to.have.property('submitted_by_username');",
+                                    "      pm.expect(entry).to.have.property('has_corrections');",
+                                    "      pm.expect(entry).to.have.property('ai_value_modified');",
+                                    "      pm.expect(entry.corrections).to.be.an('array');",
+                                    "    });",
+                                    "  });",
+                                    "}"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Cookie",
+                                "value": "idpp_session={{session_token}}"
+                            }
+                        ],
+                        "url": "{{base_url}}/documents?limit=50&offset=0"
+                    },
+                    "response": []
+                },
+                {
+                    "name": "List intake attempts",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "// Submitters see only their own attempts; reviewers and admins see all.",
+                                    "pm.test('200 OK (or 401 without a session)', function () {",
+                                    "  pm.expect([200, 401]).to.include(pm.response.code);",
+                                    "});",
+                                    "if (pm.response.code === 200) {",
+                                    "  pm.test('returns a list', function () {",
+                                    "    pm.expect(pm.response.json()).to.be.an('array');",
+                                    "  });",
+                                    "}"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Cookie",
+                                "value": "idpp_session={{session_token}}"
+                            }
+                        ],
+                        "url": "{{base_url}}/intake-attempts"
+                    },
+                    "response": []
+                },
+                {
+                    "name": "Get intake attempt detail",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "// 404 covers both a missing attempt and another submitter's attempt.",
+                                    "pm.test('200 OK or 404', function () {",
+                                    "  pm.expect([200, 404]).to.include(pm.response.code);",
+                                    "});",
+                                    "if (pm.response.code === 200) {",
+                                    "  var body = pm.response.json();",
+                                    "  pm.test('exposes failure detail', function () {",
+                                    "    pm.expect(body).to.have.property('status');",
+                                    "    pm.expect(body).to.have.property('failed_stage');",
+                                    "    pm.expect(body).to.have.property('error_code');",
+                                    "    pm.expect(body).to.have.property('retryable');",
+                                    "  });",
+                                    "}"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Cookie",
+                                "value": "idpp_session={{session_token}}"
+                            }
+                        ],
+                        "url": "{{base_url}}/intake-attempts/{{intake_attempt_id}}"
+                    },
+                    "response": []
+                },
+                {
+                    "name": "List processing run issues",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "// Reviewer or admin only: submitters receive 403.",
+                                    "pm.test('200 OK, 403 for submitters, or 404 for an unknown run', function () {",
+                                    "  pm.expect([200, 403, 404]).to.include(pm.response.code);",
+                                    "});",
+                                    "if (pm.response.code === 200) {",
+                                    "  pm.test('returns a list', function () {",
+                                    "    pm.expect(pm.response.json()).to.be.an('array');",
+                                    "  });",
+                                    "}"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Cookie",
+                                "value": "idpp_session={{session_token}}"
+                            }
+                        ],
+                        "url": "{{base_url}}/processing-runs/{{processing_run_id}}/issues"
+                    },
+                    "response": []
+                },
+                {
+                    "name": "List review cases (queue)",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "// Reviewer or admin only.",
+                                    "pm.test('200 OK or 403 for submitters', function () {",
+                                    "  pm.expect([200, 403]).to.include(pm.response.code);",
+                                    "});",
+                                    "if (pm.response.code === 200) {",
+                                    "  var body = pm.response.json();",
+                                    "  pm.test('returns open cases', function () {",
+                                    "    pm.expect(body).to.be.an('array');",
+                                    "    body.forEach(function (item) {",
+                                    "      pm.expect(item.status).to.eql('open');",
+                                    "    });",
+                                    "  });",
+                                    "}"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Cookie",
+                                "value": "idpp_session={{session_token}}"
+                            }
+                        ],
+                        "url": "{{base_url}}/review-cases?status=open"
+                    },
+                    "response": []
+                },
+                {
+                    "name": "List my assigned review cases",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('200 OK or 403 for submitters', function () {",
+                                    "  pm.expect([200, 403]).to.include(pm.response.code);",
+                                    "});",
+                                    "if (pm.response.code === 200) {",
+                                    "  pm.test('returns a list', function () {",
+                                    "    pm.expect(pm.response.json()).to.be.an('array');",
+                                    "  });",
+                                    "}"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Cookie",
+                                "value": "idpp_session={{session_token}}"
+                            }
+                        ],
+                        "url": "{{base_url}}/review-cases?assigned_to_me=true"
+                    },
+                    "response": []
+                },
+                {
+                    "name": "Get review case detail",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('200 OK, 403 for submitters, or 404 for an unknown case', function () {",
+                                    "  pm.expect([200, 403, 404]).to.include(pm.response.code);",
+                                    "});",
+                                    "if (pm.response.code === 200) {",
+                                    "  var body = pm.response.json();",
+                                    "  pm.test('includes case context, current run, history and issues', function () {",
+                                    "    pm.expect(body).to.have.property('status');",
+                                    "    pm.expect(body).to.have.property('document');",
+                                    "    pm.expect(body).to.have.property('current_run');",
+                                    "    pm.expect(body.run_history).to.be.an('array');",
+                                    "    pm.expect(body.corrections).to.be.an('array');",
+                                    "    pm.expect(body.issues).to.be.an('array');",
+                                    "  });",
+                                    "}"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Cookie",
+                                "value": "idpp_session={{session_token}}"
+                            }
+                        ],
+                        "url": "{{base_url}}/review-cases/{{review_case_id}}"
+                    },
+                    "response": []
+                },
+                {
+                    "name": "Assign review case to me",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('200 OK, 403 for submitters, or 404/409 for invalid case state', function () {",
+                                    "  pm.expect([200, 403, 404, 409]).to.include(pm.response.code);",
+                                    "});",
+                                    "if (pm.response.code === 200) {",
+                                    "  var body = pm.response.json();",
+                                    "  pm.test('case is assigned and in review', function () {",
+                                    "    pm.expect(body.status).to.eql('in_review');",
+                                    "    pm.expect(body).to.have.property('assigned_reviewer_user_id');",
+                                    "  });",
+                                    "}"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Cookie",
+                                "value": "idpp_session={{session_token}}"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrf_token}}"
+                            }
+                        ],
+                        "url": "{{base_url}}/review-cases/{{review_case_id}}/assign"
+                    },
+                    "response": []
+                },
+                {
+                    "name": "Cancel review case",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('200 OK, 403 for submitters, or 404/409 for invalid case state', function () {",
+                                    "  pm.expect([200, 403, 404, 409]).to.include(pm.response.code);",
+                                    "});",
+                                    "if (pm.response.code === 200) {",
+                                    "  pm.test('case is cancelled', function () {",
+                                    "    pm.expect(pm.response.json().status).to.eql('cancelled');",
+                                    "  });",
+                                    "}"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Cookie",
+                                "value": "idpp_session={{session_token}}"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrf_token}}"
+                            }
+                        ],
+                        "url": "{{base_url}}/review-cases/{{review_case_id}}/cancel"
+                    },
+                    "response": []
+                }
+            ]
         }
-       ]
-      },
-      "url": "{{base_url}}/documents?channel=web"
-     },
-     "response": []
-    }
-   ]
-  },
-  {
-   "name": "04 - Processing runs",
-   "item": [
-    {
-     "name": "Verify processing run",
-     "event": [
-      {
-       "listen": "test",
-       "script": {
-        "type": "text/javascript",
-        "exec": [
-         "pm.test('200 OK', function () {",
-         "  pm.response.to.have.status(200);",
-         "});",
-         "if (pm.response.code === 200) {",
-         "  var body = pm.response.json();",
-         "  pm.test('returns verification flags', function () {",
-         "    pm.expect(body.processing_run_id).to.be.a('string');",
-         "    pm.expect(body).to.have.property('validation_verified');",
-         "    pm.expect(body).to.have.property('manifest_verified');",
-         "  });",
-         "}"
-        ]
-       }
-      }
-     ],
-     "request": {
-      "method": "GET",
-      "header": [
-       {
-        "key": "Accept",
-        "value": "application/json"
-       },
-       {
-        "key": "Cookie",
-        "value": "idpp_session={{session_token}}"
-       }
-      ],
-      "url": "{{base_url}}/processing-runs/{{processing_run_id}}/verification"
-     },
-     "response": []
-    },
-    {
-     "name": "Correct invoice field (save correction run)",
-     "event": [
-      {
-       "listen": "test",
-       "script": {
-        "type": "text/javascript",
-        "exec": [
-         "pm.test('201 Created', function () {",
-         "  pm.response.to.have.status(201);",
-         "});",
-         "if (pm.response.code === 201) {",
-         "  var body = pm.response.json();",
-         "  pm.collectionVariables.set('correction_run_id', body.processing_run_id);",
-         "  pm.test('returns versioned correction run', function () {",
-         "    pm.expect(body.parent_run_id).to.be.a('string');",
-         "    pm.expect(body.status).to.be.oneOf(['completed', 'needs_review']);",
-         "    pm.expect(body.validation_sha256).to.be.a('string');",
-         "  });",
-         "}"
-        ]
-       }
-      }
-     ],
-     "request": {
-      "method": "POST",
-      "header": [
-       {
-        "key": "Accept",
-        "value": "application/json"
-       },
-       {
-        "key": "Content-Type",
-        "value": "application/json"
-       },
-       {
-        "key": "X-CSRF-Token",
-        "value": "{{csrf_token}}"
-       },
-       {
-        "key": "Cookie",
-        "value": "idpp_session={{session_token}}"
-       }
-      ],
-      "body": {
-       "mode": "raw",
-       "raw": "{\\n  \\\"field\\\": \\\"{{correction_field}}\\\",\\n  \\\"value\\\": \\\"{{correction_value}}\\\",\\n  \\\"source\\\": \\\"{{correction_source}}\\\"\\n}",
-       "options": {
-        "raw": {
-         "language": "json"
+    ],
+    "variable": [
+        {
+            "key": "base_url",
+            "value": "http://127.0.0.1:8000",
+            "type": "string"
+        },
+        {
+            "key": "admin_username",
+            "value": "REPLACE_WITH_ADMIN_USERNAME",
+            "type": "string"
+        },
+        {
+            "key": "admin_password",
+            "value": "REPLACE_WITH_ADMIN_PASSWORD",
+            "type": "string"
+        },
+        {
+            "key": "login_csrf_token",
+            "value": "",
+            "type": "string"
+        },
+        {
+            "key": "login_nonce",
+            "value": "",
+            "type": "string"
+        },
+        {
+            "key": "session_token",
+            "value": "",
+            "type": "string"
+        },
+        {
+            "key": "csrf_token",
+            "value": "",
+            "type": "string"
+        },
+        {
+            "key": "session_user_id",
+            "value": "",
+            "type": "string"
+        },
+        {
+            "key": "new_username",
+            "value": "REPLACE_WITH_NEW_USERNAME",
+            "type": "string"
+        },
+        {
+            "key": "new_password",
+            "value": "REPLACE_WITH_NEW_PASSWORD",
+            "type": "string"
+        },
+        {
+            "key": "new_role",
+            "value": "reviewer",
+            "type": "string"
+        },
+        {
+            "key": "target_user_id",
+            "value": "",
+            "type": "string"
+        },
+        {
+            "key": "patched_role",
+            "value": "admin",
+            "type": "string"
+        },
+        {
+            "key": "patched_is_active",
+            "value": "true",
+            "type": "string"
+        },
+        {
+            "key": "upload_file",
+            "value": "REPLACE_WITH_LOCAL_INVOICE_FILE_PATH",
+            "type": "string"
+        },
+        {
+            "key": "document_id",
+            "value": "",
+            "type": "string"
+        },
+        {
+            "key": "processing_run_id",
+            "value": "",
+            "type": "string"
+        },
+        {
+            "key": "correction_field",
+            "value": "issuer_tax_id",
+            "type": "string"
+        },
+        {
+            "key": "correction_value",
+            "value": "REPLACE_WITH_CORRECTION_VALUE",
+            "type": "string"
+        },
+        {
+            "key": "correction_source",
+            "value": "human",
+            "type": "string"
+        },
+        {
+            "key": "correction_run_id",
+            "value": "",
+            "type": "string"
+        },
+        {
+            "key": "intake_attempt_id",
+            "value": "",
+            "type": "string"
+        },
+        {
+            "key": "review_case_id",
+            "value": "",
+            "type": "string"
+        },
+        {
+            "key": "review_upload_file",
+            "value": "tests/fixtures/documents/synthetic-review-invoice.pdf",
+            "type": "string"
         }
-       }
-      },
-      "url": "{{base_url}}/processing-runs/{{processing_run_id}}/corrections"
-     },
-     "response": []
-    }
-   ]
-  },
-  {
-   "name": "05 - Backoffice",
-   "item": [
-    {
-     "name": "List processed documents (submitters + corrections)",
-     "event": [
-      {
-       "listen": "test",
-       "script": {
-        "type": "text/javascript",
-        "exec": [
-         "// Reviewer or admin only. Optional query: limit, offset.",
-         "pm.test('200 OK or 403 for submitters', function () {",
-         "  pm.expect([200, 403]).to.include(pm.response.code);",
-         "});",
-         "if (pm.response.code === 200) {",
-         "  var body = pm.response.json();",
-         "  pm.test('returns document entries with correction detail', function () {",
-         "    pm.expect(body).to.be.an('array');",
-         "    body.forEach(function (entry) {",
-         "      pm.expect(entry).to.have.property('submitted_by_username');",
-         "      pm.expect(entry).to.have.property('has_corrections');",
-         "      pm.expect(entry).to.have.property('ai_value_modified');",
-         "      pm.expect(entry.corrections).to.be.an('array');",
-         "    });",
-         "  });",
-         "}"
-        ]
-       }
-      }
-     ],
-     "request": {
-      "method": "GET",
-      "header": [
-       {
-        "key": "Accept",
-        "value": "application/json"
-       },
-       {
-        "key": "Cookie",
-        "value": "idpp_session={{session_token}}"
-       }
-      ],
-      "url": "{{base_url}}/documents?limit=50&offset=0"
-     },
-     "response": []
-    },
-    {
-     "name": "List intake attempts",
-     "event": [
-      {
-       "listen": "test",
-       "script": {
-        "type": "text/javascript",
-        "exec": [
-         "// Submitters see only their own attempts; reviewers and admins see all.",
-         "pm.test('200 OK (or 401 without a session)', function () {",
-         "  pm.expect([200, 401]).to.include(pm.response.code);",
-         "});",
-         "if (pm.response.code === 200) {",
-         "  pm.test('returns a list', function () {",
-         "    pm.expect(pm.response.json()).to.be.an('array');",
-         "  });",
-         "}"
-        ]
-       }
-      }
-     ],
-     "request": {
-      "method": "GET",
-      "header": [
-       {
-        "key": "Accept",
-        "value": "application/json"
-       },
-       {
-        "key": "Cookie",
-        "value": "idpp_session={{session_token}}"
-       }
-      ],
-      "url": "{{base_url}}/intake-attempts"
-     },
-     "response": []
-    },
-    {
-     "name": "Get intake attempt detail",
-     "event": [
-      {
-       "listen": "test",
-       "script": {
-        "type": "text/javascript",
-        "exec": [
-         "// 404 covers both a missing attempt and another submitter's attempt.",
-         "pm.test('200 OK or 404', function () {",
-         "  pm.expect([200, 404]).to.include(pm.response.code);",
-         "});",
-         "if (pm.response.code === 200) {",
-         "  var body = pm.response.json();",
-         "  pm.test('exposes failure detail', function () {",
-         "    pm.expect(body).to.have.property('status');",
-         "    pm.expect(body).to.have.property('failed_stage');",
-         "    pm.expect(body).to.have.property('error_code');",
-         "    pm.expect(body).to.have.property('retryable');",
-         "  });",
-         "}"
-        ]
-       }
-      }
-     ],
-     "request": {
-      "method": "GET",
-      "header": [
-       {
-        "key": "Accept",
-        "value": "application/json"
-       },
-       {
-        "key": "Cookie",
-        "value": "idpp_session={{session_token}}"
-       }
-      ],
-      "url": "{{base_url}}/intake-attempts/{{intake_attempt_id}}"
-     },
-     "response": []
-    },
-    {
-     "name": "List processing run issues",
-     "event": [
-      {
-       "listen": "test",
-       "script": {
-        "type": "text/javascript",
-        "exec": [
-         "// Reviewer or admin only: submitters receive 403.",
-         "pm.test('200 OK, 403 for submitters, or 404 for an unknown run', function () {",
-         "  pm.expect([200, 403, 404]).to.include(pm.response.code);",
-         "});",
-         "if (pm.response.code === 200) {",
-         "  pm.test('returns a list', function () {",
-         "    pm.expect(pm.response.json()).to.be.an('array');",
-         "  });",
-         "}"
-        ]
-       }
-      }
-     ],
-     "request": {
-      "method": "GET",
-      "header": [
-       {
-        "key": "Accept",
-        "value": "application/json"
-       },
-       {
-        "key": "Cookie",
-        "value": "idpp_session={{session_token}}"
-       }
-      ],
-      "url": "{{base_url}}/processing-runs/{{processing_run_id}}/issues"
-     },
-     "response": []
-    },
-    {
-     "name": "List review cases (queue)",
-     "event": [
-      {
-       "listen": "test",
-       "script": {
-        "type": "text/javascript",
-        "exec": [
-         "// Reviewer or admin only.",
-         "pm.test('200 OK or 403 for submitters', function () {",
-         "  pm.expect([200, 403]).to.include(pm.response.code);",
-         "});",
-         "if (pm.response.code === 200) {",
-         "  var body = pm.response.json();",
-         "  pm.test('returns open cases', function () {",
-         "    pm.expect(body).to.be.an('array');",
-         "    body.forEach(function (item) {",
-         "      pm.expect(item.status).to.eql('open');",
-         "    });",
-         "  });",
-         "}"
-        ]
-       }
-      }
-     ],
-     "request": {
-      "method": "GET",
-      "header": [
-       {
-        "key": "Accept",
-        "value": "application/json"
-       },
-       {
-        "key": "Cookie",
-        "value": "idpp_session={{session_token}}"
-       }
-      ],
-      "url": "{{base_url}}/review-cases?status=open"
-     },
-     "response": []
-    },
-    {
-     "name": "List my assigned review cases",
-     "event": [
-      {
-       "listen": "test",
-       "script": {
-        "type": "text/javascript",
-        "exec": [
-         "pm.test('200 OK or 403 for submitters', function () {",
-         "  pm.expect([200, 403]).to.include(pm.response.code);",
-         "});",
-         "if (pm.response.code === 200) {",
-         "  pm.test('returns a list', function () {",
-         "    pm.expect(pm.response.json()).to.be.an('array');",
-         "  });",
-         "}"
-        ]
-       }
-      }
-     ],
-     "request": {
-      "method": "GET",
-      "header": [
-       {
-        "key": "Accept",
-        "value": "application/json"
-       },
-       {
-        "key": "Cookie",
-        "value": "idpp_session={{session_token}}"
-       }
-      ],
-      "url": "{{base_url}}/review-cases?assigned_to_me=true"
-     },
-     "response": []
-    },
-    {
-     "name": "Get review case detail",
-     "event": [
-      {
-       "listen": "test",
-       "script": {
-        "type": "text/javascript",
-        "exec": [
-         "pm.test('200 OK, 403 for submitters, or 404 for an unknown case', function () {",
-         "  pm.expect([200, 403, 404]).to.include(pm.response.code);",
-         "});",
-         "if (pm.response.code === 200) {",
-         "  var body = pm.response.json();",
-         "  pm.test('includes the case and its issues', function () {",
-         "    pm.expect(body).to.have.property('status');",
-         "    pm.expect(body).to.have.property('priority');",
-         "    pm.expect(body.issues).to.be.an('array');",
-         "  });",
-         "}"
-        ]
-       }
-      }
-     ],
-     "request": {
-      "method": "GET",
-      "header": [
-       {
-        "key": "Accept",
-        "value": "application/json"
-       },
-       {
-        "key": "Cookie",
-        "value": "idpp_session={{session_token}}"
-       }
-      ],
-      "url": "{{base_url}}/review-cases/{{review_case_id}}"
-     },
-     "response": []
-    }
-   ]
-  }
- ],
- "variable": [
-  {
-   "key": "base_url",
-   "value": "http://127.0.0.1:8000",
-   "type": "string"
-  },
-  {
-   "key": "admin_username",
-   "value": "REPLACE_WITH_ADMIN_USERNAME",
-   "type": "string"
-  },
-  {
-   "key": "admin_password",
-   "value": "REPLACE_WITH_ADMIN_PASSWORD",
-   "type": "string"
-  },
-  {
-   "key": "login_csrf_token",
-   "value": "",
-   "type": "string"
-  },
-  {
-   "key": "login_nonce",
-   "value": "",
-   "type": "string"
-  },
-  {
-   "key": "session_token",
-   "value": "",
-   "type": "string"
-  },
-  {
-   "key": "csrf_token",
-   "value": "",
-   "type": "string"
-  },
-  {
-   "key": "session_user_id",
-   "value": "",
-   "type": "string"
-  },
-  {
-   "key": "new_username",
-   "value": "REPLACE_WITH_NEW_USERNAME",
-   "type": "string"
-  },
-  {
-   "key": "new_password",
-   "value": "REPLACE_WITH_NEW_PASSWORD",
-   "type": "string"
-  },
-  {
-   "key": "new_role",
-   "value": "reviewer",
-   "type": "string"
-  },
-  {
-   "key": "target_user_id",
-   "value": "",
-   "type": "string"
-  },
-  {
-   "key": "patched_role",
-   "value": "admin",
-   "type": "string"
-  },
-  {
-   "key": "patched_is_active",
-   "value": "true",
-   "type": "string"
-  },
-  {
-   "key": "upload_file",
-   "value": "REPLACE_WITH_LOCAL_INVOICE_FILE_PATH",
-   "type": "string"
-  },
-  {
-   "key": "document_id",
-   "value": "",
-   "type": "string"
-  },
-  {
-   "key": "processing_run_id",
-   "value": "",
-   "type": "string"
-  },
-  {
-   "key": "correction_field",
-   "value": "issuer_tax_id",
-   "type": "string"
-  },
-  {
-   "key": "correction_value",
-   "value": "REPLACE_WITH_CORRECTION_VALUE",
-   "type": "string"
-  },
-  {
-   "key": "correction_source",
-   "value": "human",
-   "type": "string"
-  },
-  {
-   "key": "correction_run_id",
-   "value": "",
-   "type": "string"
-  },
-  {
-   "key": "intake_attempt_id",
-   "value": "",
-   "type": "string"
-  },
-  {
-   "key": "review_case_id",
-   "value": "",
-   "type": "string"
-  },
-  {
-   "key": "review_upload_file",
-   "value": "tests/fixtures/documents/synthetic-review-invoice.pdf",
-   "type": "string"
-  }
- ]
+    ]
 }

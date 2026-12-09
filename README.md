@@ -131,7 +131,9 @@ See `.env.example` for the local-development variables. The test database has a 
 | `GET` | `/intake-attempts/{id}` | Authenticated | Returns one upload attempt, including the failed stage, error code, safe display message, and retryability. |
 | `GET` | `/processing-runs/{id}/issues` | Reviewer or administrator | Lists the problems detected for a processing run. |
 | `GET` | `/review-cases` | Reviewer or administrator | Lists review cases. Optional `status` and `assigned_to_me` filters. |
-| `GET` | `/review-cases/{id}` | Reviewer or administrator | Returns one review case with its `document_id`, `current_run_id`, and the issues of the current run. |
+| `GET` | `/review-cases/{id}` | Reviewer or administrator | Returns one review case with document/submitter context, `current_run` (including validation), run history, corrections, and current-run issues. |
+| `POST` | `/review-cases/{id}/assign` | Reviewer or administrator + CSRF | Assigns the case to the current reviewer and moves `open` cases to `in_review`. Closed cases return `409`. |
+| `POST` | `/review-cases/{id}/cancel` | Reviewer or administrator + CSRF | Cancels an open/in-review case. Closed cases return `409`. |
 | `GET` | `/documents` | Reviewer or administrator | Lists processed documents with the submitting user, run summary, and every correction, including whether the corrected value differs from the value the pipeline detected. Supports `limit` and `offset`. |
 
 All state-changing authenticated operations derive the actor from the validated server-side session. The client cannot choose the audit actor.

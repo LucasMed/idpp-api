@@ -1,0 +1,22 @@
+$kind: http-request
+url: "{{base_url}}/review-cases/{{review_case_id}}/assign"
+method: POST
+headers:
+  Accept: application/json
+  Cookie: idpp_session={{session_token}}
+  X-CSRF-Token: "{{csrf_token}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('200 OK, 403 for submitters, or 404/409 for invalid case state', function () {
+        pm.expect([200, 403, 404, 409]).to.include(pm.response.code);
+      });
+      if (pm.response.code === 200) {
+        var body = pm.response.json();
+        pm.test('case is assigned and in review', function () {
+          pm.expect(body.status).to.eql('in_review');
+          pm.expect(body).to.have.property('assigned_reviewer_user_id');
+        });
+      }
+    language: text/javascript
+order: 7000
