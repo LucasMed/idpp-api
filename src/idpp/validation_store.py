@@ -194,6 +194,19 @@ def load_validation(session: Session, processing_run_id: UUID) -> InvoiceValidat
     )
 
 
+def latest_processing_run(session: Session, document_id: UUID) -> ProcessingRun:
+    """Return the highest-numbered run of a document, the current state."""
+    run = session.scalar(
+        select(ProcessingRun)
+        .where(ProcessingRun.document_id == document_id)
+        .order_by(ProcessingRun.run_number.desc())
+        .limit(1)
+    )
+    if run is None:
+        raise LookupError("Processing run was not found.")
+    return run
+
+
 def correct_invoice_field(
     session: Session,
     *,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -45,7 +46,9 @@ class InvoiceCorrectionInput(StrictInput):
     field: InvoiceFieldName
     value: str = Field(min_length=1, max_length=500)
     source: Literal["human", "derived_accepted"] = "human"
+    expected_run_id: UUID | None = None
 
 
 class InvoiceCorrectionsInput(StrictInput):
     corrections: list[InvoiceCorrectionInput] = Field(min_length=1, max_length=32)
+    expected_run_id: UUID | None = None

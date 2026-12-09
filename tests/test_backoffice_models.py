@@ -166,14 +166,15 @@ def test_processing_issue_records_stage_and_severity(engine: Engine) -> None:
     assert issues[0].severity is ProcessingIssueSeverity.ERROR
 
 
-def test_review_case_is_unique_per_processing_run(engine: Engine) -> None:
+def test_review_case_is_unique_per_document(engine: Engine) -> None:
     document = _document(engine, "review-owner")
     run = _run(engine, document)
 
     with Session(engine) as session:
         session.add(
             ReviewCase(
-                processing_run_id=run.id,
+                document_id=document.id,
+                current_run_id=run.id,
                 status=ReviewCaseStatus.OPEN,
                 priority=ReviewPriority.HIGH,
             )
@@ -183,7 +184,8 @@ def test_review_case_is_unique_per_processing_run(engine: Engine) -> None:
     with Session(engine) as session:
         session.add(
             ReviewCase(
-                processing_run_id=run.id,
+                document_id=document.id,
+                current_run_id=run.id,
                 status=ReviewCaseStatus.OPEN,
                 priority=ReviewPriority.NORMAL,
             )
@@ -200,7 +202,8 @@ def test_resolved_review_case_requires_resolution_timestamp(engine: Engine) -> N
     with Session(engine) as session:
         session.add(
             ReviewCase(
-                processing_run_id=run.id,
+                document_id=document.id,
+                current_run_id=run.id,
                 status=ReviewCaseStatus.RESOLVED,
                 priority=ReviewPriority.NORMAL,
             )
@@ -218,7 +221,8 @@ def test_review_case_can_be_assigned_and_resolved(engine: Engine) -> None:
 
     with Session(engine) as session:
         case = ReviewCase(
-            processing_run_id=run.id,
+            document_id=document.id,
+            current_run_id=run.id,
             status=ReviewCaseStatus.RESOLVED,
             priority=ReviewPriority.HIGH,
             assigned_reviewer_user_id=reviewer.id,

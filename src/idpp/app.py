@@ -20,6 +20,7 @@ from fastapi import (
 from fastapi.responses import HTMLResponse
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session, sessionmaker
 
 from idpp.auth import (
     AdminActor,
@@ -36,6 +37,14 @@ from idpp.db import DbSession, build_engine, build_session_factory
 from idpp.documents import ingest_document
 from idpp.extraction import DocumentExtractor, ExtractionRuntimeUnavailable
 from idpp.extraction_store import ExtractionPersistenceError, verify_extraction_snapshot
+from idpp.intake import (
+    describe_intake_failure,
+    mark_attempt_accepted,
+    mark_attempt_failed,
+    open_intake_attempt,
+    record_run_outcome,
+    sync_review_case,
+)
 from idpp.invoice_extraction import (
     InvoiceExtractor,
     invoice_extraction_payload,
@@ -45,8 +54,10 @@ from idpp.models import (
     AuthSession,
     Document,
     IntakeAttempt,
+    IntakeChannel,
     ProcessingIssue,
     ProcessingRun,
+    ProcessingRunStatus,
     ReviewCase,
     User,
     UserRole,
@@ -87,6 +98,7 @@ from idpp.validation_store import (
     ValidationPersistenceError,
     correct_invoice_field,
     correct_invoice_fields,
+    latest_processing_run,
     load_validation,
     verify_manifest,
     verify_validation_snapshot,
@@ -215,8 +227,16 @@ def create_app(
         actor: CurrentActor,
         _csrf: Annotated[None, Depends(require_csrf)],
         db: DbSession,
+        channel: Annotated[IntakeChannel, Query()] = IntakeChannel.WEB,
     ) -> dict[str, object]:
         storage: DocumentStorage = request.app.state.document_storage
+        session_factory: sessionmaker[Session] = request.app.state.session_factory
+        attempt_id = open_intake_attempt(
+            session_factory,
+            submitted_by_user_id=actor.user_id,
+            channel=channel,
+            original_filename=file.filename,
+        )
         try:
             document, run, invoice_result, validation = ingest_document(
                 db,
@@ -227,31 +247,37 @@ def create_app(
                 extractor=request.app.state.document_extractor,
                 invoice_extractor=request.app.state.invoice_extractor,
             )
-        except DocumentTooLarge as error:
-            raise HTTPException(
-                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                detail="Document exceeds the configured per-document size limit.",
-            ) from error
-        except UnsupportedDocumentType as error:
-            raise HTTPException(
-                status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-                detail=str(error),
-            ) from error
-        except InvalidDocument as error:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail=str(error),
-            ) from error
-        except StorageCollision as error:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="A storage identifier collision occurred.",
-            ) from error
-        except (ExtractionRuntimeUnavailable, ExtractionPersistenceError) as error:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Document processing is temporarily unavailable.",
-            ) from error
+        except Exception as error:
+            mark_attempt_failed(session_factory, attempt_id, describe_intake_failure(error))
+            if isinstance(error, DocumentTooLarge):
+                raise HTTPException(
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                    detail="Document exceeds the configured per-document size limit.",
+                ) from error
+            if isinstance(error, UnsupportedDocumentType):
+                raise HTTPException(
+                    status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                    detail=str(error),
+                ) from error
+            if isinstance(error, InvalidDocument):
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail=str(error),
+                ) from error
+            if isinstance(error, StorageCollision):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="A storage identifier collision occurred.",
+                ) from error
+            if isinstance(error, (ExtractionRuntimeUnavailable, ExtractionPersistenceError)):
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Document processing is temporarily unavailable.",
+                ) from error
+            raise
+
+        record_run_outcome(db, run, invoice_result, validation)
+        mark_attempt_accepted(db, attempt_id, document.id)
 
         return {
             "id": str(document.id),
@@ -267,6 +293,7 @@ def create_app(
             "validation": validation_payload(validation),
             "validation_sha256": run.validation_sha256,
             "manifest_sha256": run.manifest_sha256,
+            "intake_attempt_id": str(attempt_id),
         }
 
     @app.post(
@@ -280,11 +307,17 @@ def create_app(
         _csrf: Annotated[None, Depends(require_csrf)],
         db: DbSession,
     ) -> dict[str, object]:
-        run = db.get(ProcessingRun, run_id)
-        if run is None:
+        requested_run = db.get(ProcessingRun, run_id)
+        if requested_run is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Processing run not found.",
+            )
+        run = latest_processing_run(db, requested_run.document_id)
+        if payload.expected_run_id is not None and payload.expected_run_id != run.id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="The document changed since it was loaded. Reload and try again.",
             )
         try:
             correction = correct_invoice_field(
@@ -311,6 +344,12 @@ def create_app(
                 detail="Validation results could not be stored.",
             ) from error
 
+        sync_review_case(
+            db,
+            document_id=correction.document_id,
+            run=correction,
+            needs_review=correction.status is ProcessingRunStatus.NEEDS_REVIEW,
+        )
         validation = load_validation(db, correction.id)
         return {
             "processing_run_id": str(correction.id),
@@ -334,11 +373,17 @@ def create_app(
         _csrf: Annotated[None, Depends(require_csrf)],
         db: DbSession,
     ) -> dict[str, object]:
-        run = db.get(ProcessingRun, run_id)
-        if run is None:
+        requested_run = db.get(ProcessingRun, run_id)
+        if requested_run is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Processing run not found.",
+            )
+        run = latest_processing_run(db, requested_run.document_id)
+        if payload.expected_run_id is not None and payload.expected_run_id != run.id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="The document changed since it was loaded. Reload and try again.",
             )
         try:
             correction = correct_invoice_fields(
@@ -366,6 +411,12 @@ def create_app(
                 detail="Validation results could not be stored.",
             ) from error
 
+        sync_review_case(
+            db,
+            document_id=correction.document_id,
+            run=correction,
+            needs_review=correction.status is ProcessingRunStatus.NEEDS_REVIEW,
+        )
         validation = load_validation(db, correction.id)
         return {
             "processing_run_id": str(correction.id),
@@ -611,7 +662,7 @@ def create_app(
             )
         issues = db.scalars(
             select(ProcessingIssue)
-            .where(ProcessingIssue.processing_run_id == case.processing_run_id)
+            .where(ProcessingIssue.processing_run_id == case.current_run_id)
             .order_by(ProcessingIssue.created_at)
         ).all()
         payload = _review_case_payload(case)
@@ -654,7 +705,8 @@ def _processing_issue_payload(issue: ProcessingIssue) -> dict[str, object]:
 def _review_case_payload(case: ReviewCase) -> dict[str, object]:
     return {
         "id": str(case.id),
-        "processing_run_id": str(case.processing_run_id),
+        "document_id": str(case.document_id),
+        "current_run_id": str(case.current_run_id),
         "status": case.status.value,
         "priority": case.priority.value,
         "assigned_reviewer_user_id": (
