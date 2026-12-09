@@ -629,8 +629,8 @@
                             "script": {
                                 "type": "text/javascript",
                                 "exec": [
-                                    "pm.test('201 Created', function () {",
-                                    "  pm.response.to.have.status(201);",
+                                    "pm.test('201 Created, or 409 when expected_run_id is stale', function () {",
+                                    "  pm.expect([201, 409]).to.include(pm.response.code);",
                                     "});",
                                     "if (pm.response.code === 201) {",
                                     "  var body = pm.response.json();",
@@ -639,6 +639,12 @@
                                     "    pm.expect(body.parent_run_id).to.be.a('string');",
                                     "    pm.expect(body.status).to.be.oneOf(['completed', 'needs_review']);",
                                     "    pm.expect(body.validation_sha256).to.be.a('string');",
+                                    "  });",
+                                    "  pm.test('records the correction source', function () {",
+                                    "    var corrected = body.validation.fields.find(function (field) {",
+                                    "      return field.field === pm.collectionVariables.get('correction_field');",
+                                    "    });",
+                                    "    pm.expect(corrected.source).to.eql(pm.collectionVariables.get('correction_source'));",
                                     "  });",
                                     "}"
                                 ]
@@ -667,7 +673,7 @@
                         ],
                         "body": {
                             "mode": "raw",
-                            "raw": "{\\n  \\\"field\\\": \\\"{{correction_field}}\\\",\\n  \\\"value\\\": \\\"{{correction_value}}\\\",\\n  \\\"source\\\": \\\"{{correction_source}}\\\"\\n}",
+                            "raw": "{\n  \"field\": \"{{correction_field}}\",\n  \"value\": \"{{correction_value}}\",\n  \"source\": \"{{correction_source}}\",\n  \"expected_run_id\": {{expected_run_id}}\n}",
                             "options": {
                                 "raw": {
                                     "language": "json"
@@ -1165,6 +1171,11 @@
         {
             "key": "review_upload_file",
             "value": "tests/fixtures/documents/synthetic-review-invoice.pdf",
+            "type": "string"
+        },
+        {
+            "key": "expected_run_id",
+            "value": "null",
             "type": "string"
         }
     ]
