@@ -162,6 +162,36 @@ def test_stale_expected_run_is_rejected_with_conflict(engine, tmp_path) -> None:
     client.close()
 
 
+def test_batch_item_expected_run_id_is_rejected(engine, tmp_path) -> None:
+    create_test_user(engine, "batch-conflict-submitter", role=UserRole.SUBMITTER)
+    create_test_user(engine, "batch-conflict-reviewer", role=UserRole.REVIEWER)
+    client = upload_client(
+        engine,
+        tmp_path / "private-documents",
+        invoice_extractor=_extractor(missing=InvoiceFieldName.ISSUER_TAX_ID),
+    )
+    login(client, "batch-conflict-submitter")
+    uploaded = _upload(client)
+    login(client, "batch-conflict-reviewer")
+
+    response = client.post(
+        f"/processing-runs/{uploaded['processing_run_id']}/corrections/batch",
+        json={
+            "corrections": [
+                {
+                    "field": "issuer_name",
+                    "value": "Acme Sociedad Anonima",
+                    "expected_run_id": uploaded["processing_run_id"],
+                }
+            ]
+        },
+        headers=csrf_headers(client),
+    )
+
+    assert response.status_code == 422
+    client.close()
+
+
 def test_case_reopens_when_a_correction_needs_review_again(engine, tmp_path) -> None:
     create_test_user(engine, "reopen-submitter", role=UserRole.SUBMITTER)
     create_test_user(engine, "reopen-reviewer", role=UserRole.REVIEWER)

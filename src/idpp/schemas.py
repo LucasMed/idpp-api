@@ -52,3 +52,13 @@ class InvoiceCorrectionInput(StrictInput):
 class InvoiceCorrectionsInput(StrictInput):
     corrections: list[InvoiceCorrectionInput] = Field(min_length=1, max_length=32)
     expected_run_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def reject_item_expected_run_ids(self) -> InvoiceCorrectionsInput:
+        if any(
+            correction.expected_run_id != self.expected_run_id
+            for correction in self.corrections
+            if correction.expected_run_id is not None
+        ):
+            raise ValueError("Batch expected_run_id must be provided at the top level.")
+        return self
