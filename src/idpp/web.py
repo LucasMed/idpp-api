@@ -223,6 +223,9 @@ APP_HTML = """<!doctype html>
         if (!response.ok) throw new Error(body.detail || `Request failed (${response.status})`);
         return body;
       };
+      const formatStateLabel = (value) => String(value)
+        .replaceAll("_", " ")
+        .replace(/\b\w/g, (character) => character.toUpperCase());
       const setButtonBusy = (button, busy, busyLabel) => {
         if (!button) return;
         if (busy) {
@@ -247,7 +250,7 @@ APP_HTML = """<!doctype html>
         const fields = (run.validation.fields || []).map((field) => `
           <tr>
             <td>${escapeHtml(field.field)}</td>
-            <td class="${escapeHtml(field.state)}">${escapeHtml(field.state)}</td>
+            <td class="${escapeHtml(field.state)}">${escapeHtml(formatStateLabel(field.state))}</td>
             <td>${escapeHtml(field.validated_value || field.value || "")}</td>
             <td>${escapeHtml((field.evidence_refs || []).join(", "))}</td>
             <td>${field.state === "accepted" ? "" : `<input data-field="${escapeHtml(field.field)}" value="${escapeHtml(field.value || "")}" maxlength="500">`}</td>
@@ -259,11 +262,11 @@ APP_HTML = """<!doctype html>
               <p class="result-eyebrow">Processing run</p>
               <h2>Run ${escapeHtml(run.processing_run_id)}</h2>
             </div>
-            <span class="status-badge">${escapeHtml(run.status)}</span>
+            <span class="status-badge">${escapeHtml(formatStateLabel(run.status))}</span>
           </div>
           <div class="result-summary">
-            <div class="summary-item"><span>Status</span><strong>${escapeHtml(run.status)}</strong></div>
-            <div class="summary-item"><span>Validation outcome</span><strong>${escapeHtml(run.validation.outcome)}</strong></div>
+            <div class="summary-item"><span>Status</span><strong>${escapeHtml(formatStateLabel(run.status))}</strong></div>
+            <div class="summary-item"><span>Validation outcome</span><strong>${escapeHtml(formatStateLabel(run.validation.outcome))}</strong></div>
           </div>
           <p class="review-note">${escapeHtml(run.validation.reason_code || "No review reason")}</p>
           <div class="table-container"><table><thead><tr><th>Field</th><th>State</th><th>Value</th><th>Evidence</th><th>Correction</th></tr></thead>
