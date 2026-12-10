@@ -272,6 +272,11 @@ The current MVP targets one internal accounts-payable team. Multi-organization s
 
 Future work includes expanding the evaluation dataset and establishing production-readiness criteria. The current bounded evaluation does not establish production accuracy.
 
+Planned next backoffice features:
+
+- Admin configuration beyond user management (no configuration endpoints yet).
+- Manual reviewer endpoint/action to resolve or reopen a review case. Cases currently resolve or reopen automatically from validation/correction outcomes; cancellation is already available.
+
 ## License
 
 See [LICENSE](LICENSE) for license terms.
