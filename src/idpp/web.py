@@ -50,10 +50,61 @@ APP_HTML = """<!doctype html>
         margin: 0;
         min-width: 20rem;
       }
-      .app-shell { margin: 0 auto; max-width: 68rem; padding: var(--space-6) var(--space-4); }
+      .app-layout { display: grid; grid-template-columns: 15rem minmax(0, 1fr); min-height: 100vh; }
+      .app-sidebar {
+        background: #1d2b3a;
+        color: #dce8f2;
+        padding: var(--space-5) var(--space-4);
+      }
+      .brand { align-items: center; display: flex; gap: var(--space-2); margin-bottom: var(--space-6); }
+      .brand-mark {
+        align-items: center;
+        background: var(--color-primary);
+        border-radius: var(--radius-sm);
+        color: #fff;
+        display: flex;
+        font-size: .75rem;
+        font-weight: 800;
+        height: 2rem;
+        justify-content: center;
+        width: 2rem;
+      }
+      .brand-name { color: #fff; font-size: 1.125rem; font-weight: 750; letter-spacing: .02em; }
+      .sidebar-label {
+        color: #91a5b8;
+        font-size: .6875rem;
+        font-weight: 750;
+        letter-spacing: .1em;
+        margin: 0 0 var(--space-2);
+        text-transform: uppercase;
+      }
+      .sidebar-item {
+        align-items: center;
+        border-radius: var(--radius-sm);
+        color: #dce8f2;
+        display: flex;
+        font-size: .9375rem;
+        gap: var(--space-2);
+        padding: var(--space-3);
+      }
+      .sidebar-item.active { background: rgb(255 255 255 / 12%); color: #fff; font-weight: 700; }
+      .sidebar-item-marker { background: #79b4df; border-radius: 999px; height: .45rem; width: .45rem; }
+      .sidebar-note {
+        border-top: 1px solid rgb(255 255 255 / 12%);
+        color: #91a5b8;
+        font-size: .8125rem;
+        line-height: 1.45;
+        margin-top: var(--space-6);
+        padding-top: var(--space-4);
+      }
+      .app-main { min-width: 0; }
+      .app-shell { margin: 0 auto; max-width: 72rem; padding: var(--space-6) var(--space-5); }
       .app-header { margin-bottom: var(--space-5); }
+      .app-header { align-items: flex-start; display: flex; justify-content: space-between; }
       .app-header h1 { font-size: clamp(1.75rem, 3vw, 2.25rem); letter-spacing: -.025em; margin: 0; }
       .app-header p { color: var(--color-text-muted); margin: var(--space-2) 0 0; }
+      .header-context { color: var(--color-text-muted); font-size: .8125rem; padding-top: var(--space-2); text-align: right; }
+      .header-context strong { color: var(--color-text); display: block; font-size: .875rem; }
       .message {
         border-radius: var(--radius-sm);
         min-height: 1.5rem;
@@ -197,12 +248,23 @@ APP_HTML = """<!doctype html>
     </style>
   </head>
   <body>
-    <main class="app-shell">
-      <header class="app-header">
-        <h1>IDPP invoice review</h1>
-        <p>Process documents and review extracted invoice data.</p>
-      </header>
-      <p id="message" class="message" role="status"></p>
+    <div class="app-layout">
+      <aside class="app-sidebar" aria-label="Backoffice navigation">
+        <div class="brand"><span class="brand-mark">ID</span><span class="brand-name">IDPP</span></div>
+        <p class="sidebar-label">Backoffice</p>
+        <div class="sidebar-item active"><span class="sidebar-item-marker"></span>Invoice review</div>
+        <p class="sidebar-note">Document processing workflow for extraction and human review.</p>
+      </aside>
+      <div class="app-main">
+        <main class="app-shell">
+          <header class="app-header">
+            <div>
+              <h1>Invoice review</h1>
+              <p>Process documents and review extracted invoice data.</p>
+            </div>
+            <div class="header-context"><strong>Backoffice</strong>Review workflow</div>
+          </header>
+          <p id="message" class="message" role="status"></p>
     <form id="login-form" aria-labelledby="login-title">
       <h2 id="login-title">Sign in</h2>
       <label>Username <input name="username" required autocomplete="username"></label>
@@ -223,8 +285,10 @@ APP_HTML = """<!doctype html>
         <button type="submit">Load status</button>
       </form>
       <div id="result" hidden></div>
-    </section>
-    </main>
+        </section>
+        </main>
+      </div>
+    </div>
     <script>
       let csrfToken = null;
       const message = (text) => { document.querySelector("#message").textContent = text; };
