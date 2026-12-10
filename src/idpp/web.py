@@ -100,6 +100,7 @@ APP_HTML = """<!doctype html>
       }
       button:hover { background: var(--color-primary-hover); border-color: var(--color-primary-hover); }
       button:disabled { cursor: not-allowed; opacity: .6; }
+      button[aria-busy="true"] { cursor: progress; }
       table { border-collapse: collapse; margin: var(--space-4) 0; width: 100%; }
       .table-container { overflow-x: auto; }
       th, td {
@@ -222,6 +223,20 @@ APP_HTML = """<!doctype html>
         if (!response.ok) throw new Error(body.detail || `Request failed (${response.status})`);
         return body;
       };
+      const setButtonBusy = (button, busy, busyLabel) => {
+        if (!button) return;
+        if (busy) {
+          button.dataset.idppDefaultLabel = button.textContent;
+          button.textContent = busyLabel;
+          button.disabled = true;
+          button.setAttribute("aria-busy", "true");
+        } else {
+          button.textContent = button.dataset.idppDefaultLabel || button.textContent;
+          button.disabled = false;
+          button.removeAttribute("aria-busy");
+          delete button.dataset.idppDefaultLabel;
+        }
+      };
       const refreshCsrf = async () => {
         csrfToken = (await api("/auth/csrf")).csrf_token;
       };
@@ -291,6 +306,9 @@ APP_HTML = """<!doctype html>
         document.querySelector("#confirm-corrections").addEventListener("click", confirmCorrections);
       };
       const confirmCorrections = async () => {
+        const confirmButton = document.querySelector("#confirm-corrections");
+        setButtonBusy(confirmButton, true, "Saving corrections…");
+        message("Saving corrections…");
         try {
           const result = await api(`/processing-runs/${encodeURIComponent(currentRun.processing_run_id)}/corrections/batch`, {
             method: "POST",
@@ -302,12 +320,16 @@ APP_HTML = """<!doctype html>
           renderRun(result);
           message("Corrections confirmed.");
         } catch (error) { message(error.message); }
+        finally { setButtonBusy(confirmButton, false); }
       };
       const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (char) =>
         ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[char]));
       const loadRun = async (runId) => renderRun(await api(`/processing-runs/${encodeURIComponent(runId)}`));
       document.querySelector("#login-form").addEventListener("submit", async (event) => {
         event.preventDefault();
+        const submitButton = event.target.querySelector("button[type=\"submit\"]");
+        setButtonBusy(submitButton, true, "Signing in…");
+        message("Signing in…");
         try {
           const loginForm = new FormData(event.target);
           const loginCsrf = await api("/auth/login-csrf");
@@ -320,9 +342,13 @@ APP_HTML = """<!doctype html>
           document.querySelector("#workspace").hidden = false;
           message("Signed in.");
         } catch (error) { message(error.message); }
+        finally { setButtonBusy(submitButton, false); }
       });
       document.querySelector("#upload-form").addEventListener("submit", async (event) => {
         event.preventDefault();
+        const submitButton = event.target.querySelector("button[type=\"submit\"]");
+        setButtonBusy(submitButton, true, "Processing document…");
+        message("Processing document…");
         try {
           const result = await api("/documents", {
             method: "POST", headers: {"X-CSRF-Token": csrfToken}, body: new FormData(event.target)
@@ -331,11 +357,16 @@ APP_HTML = """<!doctype html>
           renderRun(await api(`/processing-runs/${encodeURIComponent(result.processing_run_id)}`));
           message("Invoice processed.");
         } catch (error) { message(error.message); }
+        finally { setButtonBusy(submitButton, false); }
       });
       document.querySelector("#status-form").addEventListener("submit", async (event) => {
         event.preventDefault();
+        const submitButton = event.target.querySelector("button[type=\"submit\"]");
+        setButtonBusy(submitButton, true, "Loading run…");
+        message("Loading processing run…");
         try { await loadRun(event.target.run_id.value); message("Status loaded."); }
         catch (error) { message(error.message); }
+        finally { setButtonBusy(submitButton, false); }
       });
     </script>
   </body>
