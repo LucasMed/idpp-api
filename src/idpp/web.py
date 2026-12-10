@@ -327,7 +327,7 @@ APP_HTML = """<!doctype html>
       const loadRun = async (runId) => renderRun(await api(`/processing-runs/${encodeURIComponent(runId)}`));
       document.querySelector("#login-form").addEventListener("submit", async (event) => {
         event.preventDefault();
-        const submitButton = event.target.querySelector("button[type=\"submit\"]");
+        const submitButton = event.target.querySelector('button[type="submit"]');
         setButtonBusy(submitButton, true, "Signing in…");
         message("Signing in…");
         try {
@@ -346,7 +346,7 @@ APP_HTML = """<!doctype html>
       });
       document.querySelector("#upload-form").addEventListener("submit", async (event) => {
         event.preventDefault();
-        const submitButton = event.target.querySelector("button[type=\"submit\"]");
+        const submitButton = event.target.querySelector('button[type="submit"]');
         setButtonBusy(submitButton, true, "Processing document…");
         message("Processing document…");
         try {
@@ -361,7 +361,7 @@ APP_HTML = """<!doctype html>
       });
       document.querySelector("#status-form").addEventListener("submit", async (event) => {
         event.preventDefault();
-        const submitButton = event.target.querySelector("button[type=\"submit\"]");
+        const submitButton = event.target.querySelector('button[type="submit"]');
         setButtonBusy(submitButton, true, "Loading run…");
         message("Loading processing run…");
         try { await loadRun(event.target.run_id.value); message("Status loaded."); }
