@@ -156,19 +156,21 @@ def test_submitter_cannot_list_processing_issues(client: TestClient, engine: Eng
 
 
 def test_reviewer_lists_review_cases_filtered_by_status(client: TestClient, engine: Engine) -> None:
-    _, open_run = _document_and_run(engine, "open-submitter")
-    _, resolved_run = _document_and_run(engine, "resolved-submitter")
+    open_document, open_run = _document_and_run(engine, "open-submitter")
+    resolved_document, resolved_run = _document_and_run(engine, "resolved-submitter")
     with Session(engine) as session:
         session.add(
             ReviewCase(
-                processing_run_id=open_run.id,
+                document_id=open_document.id,
+                current_run_id=open_run.id,
                 status=ReviewCaseStatus.OPEN,
                 priority=ReviewPriority.HIGH,
             )
         )
         session.add(
             ReviewCase(
-                processing_run_id=resolved_run.id,
+                document_id=resolved_document.id,
+                current_run_id=resolved_run.id,
                 status=ReviewCaseStatus.RESOLVED,
                 priority=ReviewPriority.NORMAL,
                 resolution_code="manual_correction",
@@ -184,19 +186,21 @@ def test_reviewer_lists_review_cases_filtered_by_status(client: TestClient, engi
     assert response.status_code == 200
     cases = response.json()
     assert len(cases) == 1
-    assert cases[0]["processing_run_id"] == str(open_run.id)
+    assert cases[0]["document_id"] == str(open_document.id)
+    assert cases[0]["current_run_id"] == str(open_run.id)
     assert cases[0]["priority"] == "high"
 
 
 def test_reviewer_filters_review_cases_assigned_to_self(client: TestClient, engine: Engine) -> None:
-    _, mine_run = _document_and_run(engine, "mine-submitter")
-    _, other_run = _document_and_run(engine, "other-queue-submitter")
+    mine_document, mine_run = _document_and_run(engine, "mine-submitter")
+    other_document, other_run = _document_and_run(engine, "other-queue-submitter")
     reviewer: User = create_test_user(engine, "self-reviewer", role=UserRole.REVIEWER)
     other_reviewer: User = create_test_user(engine, "other-reviewer", role=UserRole.REVIEWER)
     with Session(engine) as session:
         session.add(
             ReviewCase(
-                processing_run_id=mine_run.id,
+                document_id=mine_document.id,
+                current_run_id=mine_run.id,
                 status=ReviewCaseStatus.IN_REVIEW,
                 priority=ReviewPriority.NORMAL,
                 assigned_reviewer_user_id=reviewer.id,
@@ -204,7 +208,8 @@ def test_reviewer_filters_review_cases_assigned_to_self(client: TestClient, engi
         )
         session.add(
             ReviewCase(
-                processing_run_id=other_run.id,
+                document_id=other_document.id,
+                current_run_id=other_run.id,
                 status=ReviewCaseStatus.OPEN,
                 priority=ReviewPriority.LOW,
                 assigned_reviewer_user_id=other_reviewer.id,
@@ -222,10 +227,11 @@ def test_reviewer_filters_review_cases_assigned_to_self(client: TestClient, engi
 
 
 def test_review_case_detail_includes_its_issues(client: TestClient, engine: Engine) -> None:
-    _, run = _document_and_run(engine, "detail-case-submitter")
+    document, run = _document_and_run(engine, "detail-case-submitter")
     with Session(engine) as session:
         case = ReviewCase(
-            processing_run_id=run.id,
+            document_id=document.id,
+            current_run_id=run.id,
             status=ReviewCaseStatus.OPEN,
             priority=ReviewPriority.HIGH,
         )
@@ -255,10 +261,11 @@ def test_review_case_detail_includes_its_issues(client: TestClient, engine: Engi
 
 
 def test_submitter_cannot_read_review_cases(client: TestClient, engine: Engine) -> None:
-    _, run = _document_and_run(engine, "case-denied-submitter")
+    document, run = _document_and_run(engine, "case-denied-submitter")
     with Session(engine) as session:
         case = ReviewCase(
-            processing_run_id=run.id,
+            document_id=document.id,
+            current_run_id=run.id,
             status=ReviewCaseStatus.OPEN,
             priority=ReviewPriority.NORMAL,
         )
@@ -275,11 +282,12 @@ def test_submitter_cannot_read_review_cases(client: TestClient, engine: Engine) 
 
 
 def test_admin_can_read_review_cases(client: TestClient, engine: Engine) -> None:
-    _, run = _document_and_run(engine, "admin-view-submitter")
+    document, run = _document_and_run(engine, "admin-view-submitter")
     with Session(engine) as session:
         session.add(
             ReviewCase(
-                processing_run_id=run.id,
+                document_id=document.id,
+                current_run_id=run.id,
                 status=ReviewCaseStatus.OPEN,
                 priority=ReviewPriority.NORMAL,
             )

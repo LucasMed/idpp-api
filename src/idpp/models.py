@@ -637,11 +637,11 @@ class ProcessingIssue(Base):
 
 
 class ReviewCase(Base):
-    """The reviewer queue entry for one processing run that needs attention."""
+    """The reviewer queue entry for one document that needs attention."""
 
     __tablename__ = "review_cases"
     __table_args__ = (
-        UniqueConstraint("processing_run_id", name="uq_review_cases_run"),
+        UniqueConstraint("document_id", name="uq_review_cases_document"),
         CheckConstraint(
             "status IN ('open', 'in_review', 'resolved', 'cancelled')",
             name="ck_review_cases_status",
@@ -660,7 +660,12 @@ class ReviewCase(Base):
     )
 
     id: Mapped[UUID] = mapped_column(PostgreSQLUUID(as_uuid=True), primary_key=True, default=uuid4)
-    processing_run_id: Mapped[UUID] = mapped_column(
+    document_id: Mapped[UUID] = mapped_column(
+        PostgreSQLUUID(as_uuid=True),
+        ForeignKey("documents.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    current_run_id: Mapped[UUID] = mapped_column(
         PostgreSQLUUID(as_uuid=True),
         ForeignKey("processing_runs.id", ondelete="RESTRICT"),
         nullable=False,

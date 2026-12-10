@@ -1,0 +1,35 @@
+$kind: http-request
+url: "{{base_url}}/documents?channel=web"
+method: POST
+headers:
+  Accept: application/json
+  X-CSRF-Token: "{{csrf_token}}"
+  Cookie: idpp_session={{session_token}}
+body:
+  mode: formdata
+  formdata:
+    - key: file
+      type: file
+      src: "{{review_upload_file}}"
+      description: PDF, PNG or JPEG. If Postman cannot resolve the variable path, select the file manually.
+scripts:
+  - type: afterResponse
+    code: |-
+      // The review fixture has no issuer tax id and incoherent totals, so the run
+      // stays in needs_review and the backoffice opens a review case.
+      pm.test('201 Created (or 503 when Ollama is unavailable)', function () {
+        pm.expect([201, 503]).to.include(pm.response.code);
+      });
+      if (pm.response.code === 201) {
+        var body = pm.response.json();
+        pm.collectionVariables.set('document_id', body.id);
+        pm.collectionVariables.set('processing_run_id', body.processing_run_id);
+        pm.collectionVariables.set('intake_attempt_id', body.intake_attempt_id);
+        pm.test('the run needs human review', function () {
+          pm.expect(body.status).to.eql('needs_review');
+          pm.expect(body.validation.outcome).to.eql('needs_review');
+          pm.expect(body.intake_attempt_id).to.be.a('string');
+        });
+      }
+    language: text/javascript
+order: 2000

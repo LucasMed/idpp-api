@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -45,7 +46,19 @@ class InvoiceCorrectionInput(StrictInput):
     field: InvoiceFieldName
     value: str = Field(min_length=1, max_length=500)
     source: Literal["human", "derived_accepted"] = "human"
+    expected_run_id: UUID | None = None
 
 
 class InvoiceCorrectionsInput(StrictInput):
     corrections: list[InvoiceCorrectionInput] = Field(min_length=1, max_length=32)
+    expected_run_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def reject_item_expected_run_ids(self) -> InvoiceCorrectionsInput:
+        if any(
+            correction.expected_run_id != self.expected_run_id
+            for correction in self.corrections
+            if correction.expected_run_id is not None
+        ):
+            raise ValueError("Batch expected_run_id must be provided at the top level.")
+        return self

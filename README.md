@@ -119,9 +119,9 @@ See `.env.example` for the local-development variables. The test database has a 
 | `GET` | `/auth/csrf` | Authenticated | Returns the CSRF token for the current session. |
 | `GET` | `/auth/me` | Authenticated | Returns the current user's public account details. |
 | `POST` | `/auth/logout` | Authenticated + CSRF | Revokes the current session. |
-| `POST` | `/documents` | Authenticated + CSRF | Uploads a document, persists page text/evidence, validates structured invoice candidates, and returns field states with canonical hashes. |
-| `POST` | `/processing-runs/{id}/corrections` | Authenticated + CSRF | Records a reviewer correction as a new versioned processing run while preserving the original extraction. Optional `source` is `human` (default) or `derived_accepted` for a confirmed derived suggestion. |
-| `POST` | `/processing-runs/{id}/corrections/batch` | Authenticated + CSRF | Previews are confirmed by the browser through one request that records multiple field corrections in one linked versioned run. |
+| `POST` | `/documents` | Authenticated + CSRF | Uploads a document, persists page text/evidence, validates structured invoice candidates, and returns field states with canonical hashes. Optional `channel` query parameter; the response includes `intake_attempt_id`. |
+| `POST` | `/processing-runs/{id}/corrections` | Authenticated + CSRF | Records a reviewer correction as a new versioned processing run. The correction is always applied on the latest run of the document, so successive corrections accumulate. Optional `source` is `human` (default) or `derived_accepted`; optional `expected_run_id` returns `409` when the document changed since it was loaded. |
+| `POST` | `/processing-runs/{id}/corrections/batch` | Authenticated + CSRF | Previews are confirmed by the browser through one request that records multiple field corrections in one linked versioned run. Same latest-run and `expected_run_id` behavior. |
 | `GET` | `/processing-runs/{id}` | Authenticated | Returns the current processing status, validation fields, correction version, and canonical hashes. |
 | `GET` | `/processing-runs/{id}/verification` | Authenticated | Recomputes extraction, validation, and manifest digests and reports whether each snapshot matches. |
 | `GET` | `/admin/users` | Administrator | Lists user accounts. |
@@ -131,7 +131,7 @@ See `.env.example` for the local-development variables. The test database has a 
 | `GET` | `/intake-attempts/{id}` | Authenticated | Returns one upload attempt, including the failed stage, error code, safe display message, and retryability. |
 | `GET` | `/processing-runs/{id}/issues` | Reviewer or administrator | Lists the problems detected for a processing run. |
 | `GET` | `/review-cases` | Reviewer or administrator | Lists review cases. Optional `status` and `assigned_to_me` filters. |
-| `GET` | `/review-cases/{id}` | Reviewer or administrator | Returns one review case together with its processing issues. |
+| `GET` | `/review-cases/{id}` | Reviewer or administrator | Returns one review case with its `document_id`, `current_run_id`, and the issues of the current run. |
 | `GET` | `/documents` | Reviewer or administrator | Lists processed documents with the submitting user, run summary, and every correction, including whether the corrected value differs from the value the pipeline detected. Supports `limit` and `offset`. |
 
 All state-changing authenticated operations derive the actor from the validated server-side session. The client cannot choose the audit actor.
@@ -155,9 +155,10 @@ A ready-to-run Postman collection is included in `postman/` (with the workspace 
 
 - `intake_attempts` records every submission attempt, including failed ones, with channel (`web`, `mobile`, `api`), status, failed stage, error code, a display-safe message, and retryability.
 - `processing_issues` records problems per processing run with stage, severity, code, and a display-safe message. No issue field stores complete invoice text.
-- `review_cases` holds one reviewer queue entry per processing run with status, priority, assigned reviewer, resolution code, and timestamps.
+- `review_cases` holds one reviewer queue entry per document with `document_id`, `current_run_id`, status, priority, assigned reviewer, resolution code, and timestamps. The case follows the latest run: it resolves with `validation_completed` when the current run completes and reopens when a later correction needs review again.
 - `GET /documents` lists processed documents for reviewers and administrators. Each entry reports the submitting user, the latest run, and every correction with its `detected_value`, `corrected_value`, `value_changed` flag, reviewer, and timestamp. A field the pipeline never detected reports `detected_value: null`.
-- The read endpoints above expose these records. The write side — recording attempts, issues, and review cases during ingestion — is not implemented yet.
+- `POST /documents` accepts an optional `channel` query parameter (`web` by default) and returns `intake_attempt_id`. The attempt is opened in its own transaction before ingestion, so a failed upload stays visible to the submitter with its failed stage, error code, safe message, and retryability.
+- A run that ends in `needs_review` opens a review case and records processing issues for the extraction reason code and the validation reason code.
 
 ## Document intake and storage
 
