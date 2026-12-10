@@ -11,6 +11,7 @@ from fastapi import (
     File,
     Header,
     HTTPException,
+    Query,
     Request,
     Response,
     UploadFile,
@@ -24,10 +25,12 @@ from idpp.auth import (
     AdminActor,
     AuthenticatedActor,
     CurrentActor,
+    ReviewerActor,
     login_csrf_is_valid,
     new_session_record,
     require_csrf,
 )
+from idpp.backoffice import list_processed_documents
 from idpp.config import Settings
 from idpp.db import DbSession, build_engine, build_session_factory
 from idpp.documents import ingest_document
@@ -38,7 +41,16 @@ from idpp.invoice_extraction import (
     invoice_extraction_payload,
 )
 from idpp.invoice_validation import FieldSource, validation_payload
-from idpp.models import AuthSession, Document, ProcessingRun, User
+from idpp.models import (
+    AuthSession,
+    Document,
+    IntakeAttempt,
+    ProcessingIssue,
+    ProcessingRun,
+    ReviewCase,
+    User,
+    UserRole,
+)
 from idpp.provider_factory import build_invoice_extractor
 from idpp.schemas import (
     InvoiceCorrectionInput,
@@ -509,7 +521,150 @@ def create_app(
             ) from error
         return _public_user(user)
 
+    @app.get("/documents")
+    def list_documents(
+        actor: ReviewerActor,
+        db: DbSession,
+        limit: Annotated[int, Query(ge=1, le=100)] = 50,
+        offset: Annotated[int, Query(ge=0)] = 0,
+    ) -> list[dict[str, object]]:
+        return list_processed_documents(db, limit=limit, offset=offset)
+
+    @app.get("/intake-attempts")
+    def list_intake_attempts(
+        actor: CurrentActor,
+        db: DbSession,
+        status_filter: Annotated[str | None, Query(alias="status")] = None,
+        limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    ) -> list[dict[str, object]]:
+        statement = select(IntakeAttempt)
+        if actor.role is UserRole.SUBMITTER:
+            statement = statement.where(IntakeAttempt.submitted_by_user_id == actor.user_id)
+        if status_filter is not None:
+            statement = statement.where(IntakeAttempt.status == status_filter)
+        attempts = db.scalars(
+            statement.order_by(IntakeAttempt.created_at.desc()).limit(limit)
+        ).all()
+        return [_intake_attempt_payload(attempt) for attempt in attempts]
+
+    @app.get("/intake-attempts/{attempt_id}")
+    def get_intake_attempt(
+        attempt_id: UUID,
+        actor: CurrentActor,
+        db: DbSession,
+    ) -> dict[str, object]:
+        attempt = db.get(IntakeAttempt, attempt_id)
+        if attempt is None or (
+            actor.role is UserRole.SUBMITTER and attempt.submitted_by_user_id != actor.user_id
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Intake attempt not found.",
+            )
+        return _intake_attempt_payload(attempt)
+
+    @app.get("/processing-runs/{run_id}/issues")
+    def list_processing_issues(
+        run_id: UUID,
+        actor: ReviewerActor,
+        db: DbSession,
+    ) -> list[dict[str, object]]:
+        if db.get(ProcessingRun, run_id) is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Processing run not found.",
+            )
+        issues = db.scalars(
+            select(ProcessingIssue)
+            .where(ProcessingIssue.processing_run_id == run_id)
+            .order_by(ProcessingIssue.created_at)
+        ).all()
+        return [_processing_issue_payload(issue) for issue in issues]
+
+    @app.get("/review-cases")
+    def list_review_cases(
+        actor: ReviewerActor,
+        db: DbSession,
+        status_filter: Annotated[str | None, Query(alias="status")] = None,
+        assigned_to_me: Annotated[bool, Query()] = False,
+        limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    ) -> list[dict[str, object]]:
+        statement = select(ReviewCase)
+        if status_filter is not None:
+            statement = statement.where(ReviewCase.status == status_filter)
+        if assigned_to_me:
+            statement = statement.where(ReviewCase.assigned_reviewer_user_id == actor.user_id)
+        cases = db.scalars(statement.order_by(ReviewCase.created_at.desc()).limit(limit)).all()
+        return [_review_case_payload(case) for case in cases]
+
+    @app.get("/review-cases/{case_id}")
+    def get_review_case(
+        case_id: UUID,
+        actor: ReviewerActor,
+        db: DbSession,
+    ) -> dict[str, object]:
+        case = db.get(ReviewCase, case_id)
+        if case is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Review case not found.",
+            )
+        issues = db.scalars(
+            select(ProcessingIssue)
+            .where(ProcessingIssue.processing_run_id == case.processing_run_id)
+            .order_by(ProcessingIssue.created_at)
+        ).all()
+        payload = _review_case_payload(case)
+        payload["issues"] = [_processing_issue_payload(issue) for issue in issues]
+        return payload
+
     return app
+
+
+def _intake_attempt_payload(attempt: IntakeAttempt) -> dict[str, object]:
+    return {
+        "id": str(attempt.id),
+        "submitted_by_user_id": str(attempt.submitted_by_user_id),
+        "document_id": str(attempt.document_id) if attempt.document_id else None,
+        "channel": attempt.channel.value,
+        "status": attempt.status.value,
+        "failed_stage": attempt.failed_stage.value if attempt.failed_stage else None,
+        "error_code": attempt.error_code,
+        "display_message": attempt.display_message,
+        "retryable": attempt.retryable,
+        "original_filename": attempt.original_filename,
+        "created_at": attempt.created_at.isoformat(),
+        "completed_at": attempt.completed_at.isoformat() if attempt.completed_at else None,
+    }
+
+
+def _processing_issue_payload(issue: ProcessingIssue) -> dict[str, object]:
+    return {
+        "id": str(issue.id),
+        "processing_run_id": str(issue.processing_run_id),
+        "stage": issue.stage.value,
+        "severity": issue.severity.value,
+        "code": issue.code,
+        "message": issue.message,
+        "retryable": issue.retryable,
+        "created_at": issue.created_at.isoformat(),
+    }
+
+
+def _review_case_payload(case: ReviewCase) -> dict[str, object]:
+    return {
+        "id": str(case.id),
+        "processing_run_id": str(case.processing_run_id),
+        "status": case.status.value,
+        "priority": case.priority.value,
+        "assigned_reviewer_user_id": (
+            str(case.assigned_reviewer_user_id) if case.assigned_reviewer_user_id else None
+        ),
+        "resolution_code": case.resolution_code,
+        "created_at": case.created_at.isoformat(),
+        "updated_at": case.updated_at.isoformat(),
+        "resolved_at": case.resolved_at.isoformat() if case.resolved_at else None,
+    }
 
 
 def _public_user(user: User | AuthenticatedActor) -> dict[str, object]:

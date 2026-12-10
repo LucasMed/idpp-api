@@ -74,6 +74,15 @@ def require_admin(actor: CurrentActor) -> AuthenticatedActor:
 AdminActor = Annotated[AuthenticatedActor, Depends(require_admin)]
 
 
+def require_reviewer(actor: CurrentActor) -> AuthenticatedActor:
+    if actor.role is not UserRole.REVIEWER and actor.role is not UserRole.ADMIN:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN)
+    return actor
+
+
+ReviewerActor = Annotated[AuthenticatedActor, Depends(require_reviewer)]
+
+
 def require_csrf(
     request: Request,
     actor: CurrentActor,
