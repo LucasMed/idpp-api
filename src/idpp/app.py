@@ -22,6 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
+from idpp.audit import append_audit_event
 from idpp.auth import (
     AdminActor,
     AuthenticatedActor,
@@ -31,7 +32,7 @@ from idpp.auth import (
     new_session_record,
     require_csrf,
 )
-from idpp.backoffice import list_processed_documents
+from idpp.backoffice import document_corrections, document_run_history, list_processed_documents
 from idpp.config import Settings
 from idpp.db import DbSession, build_engine, build_session_factory
 from idpp.documents import ingest_document
@@ -59,6 +60,7 @@ from idpp.models import (
     ProcessingRun,
     ProcessingRunStatus,
     ReviewCase,
+    ReviewCaseStatus,
     User,
     UserRole,
 )
@@ -660,14 +662,116 @@ def create_app(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Review case not found.",
             )
+        document = db.get(Document, case.document_id)
+        run = db.get(ProcessingRun, case.current_run_id)
         issues = db.scalars(
             select(ProcessingIssue)
             .where(ProcessingIssue.processing_run_id == case.current_run_id)
             .order_by(ProcessingIssue.created_at)
         ).all()
+        submitter = db.get(User, document.uploaded_by_user_id) if document else None
+        validation = None
+        if run is not None:
+            try:
+                validation = validation_payload(load_validation(db, run.id))
+            except LookupError:
+                validation = None
         payload = _review_case_payload(case)
+        payload["document"] = (
+            {
+                "document_id": str(document.id),
+                "original_filename": document.original_filename,
+                "mime_type": document.mime_type,
+                "byte_size": document.byte_size,
+                "sha256": document.sha256,
+                "created_at": document.created_at.isoformat(),
+                "submitted_by_username": submitter.username if submitter else None,
+            }
+            if document
+            else None
+        )
+        payload["current_run"] = (
+            {
+                "processing_run_id": str(run.id),
+                "run_number": run.run_number,
+                "kind": run.kind.value,
+                "status": run.status.value,
+                "created_at": run.created_at.isoformat(),
+                "validation": validation,
+            }
+            if run
+            else None
+        )
+        payload["run_history"] = document_run_history(db, case.document_id)
+        payload["corrections"] = document_corrections(db, case.document_id)
         payload["issues"] = [_processing_issue_payload(issue) for issue in issues]
         return payload
+
+    @app.post("/review-cases/{case_id}/assign", status_code=status.HTTP_200_OK)
+    def assign_review_case(
+        case_id: UUID,
+        actor: ReviewerActor,
+        _csrf: Annotated[None, Depends(require_csrf)],
+        db: DbSession,
+    ) -> dict[str, object]:
+        case = db.get(ReviewCase, case_id)
+        if case is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Review case not found.",
+            )
+        if case.status is ReviewCaseStatus.RESOLVED or case.status is ReviewCaseStatus.CANCELLED:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="A closed review case cannot be assigned.",
+            )
+        case.assigned_reviewer_user_id = actor.user_id
+        if case.status is ReviewCaseStatus.OPEN:
+            case.status = ReviewCaseStatus.IN_REVIEW
+        append_audit_event(
+            db,
+            actor=actor,
+            event_type="review_case_assigned",
+            target_type="review_case",
+            target_id=case.id,
+            details={
+                "document_id": str(case.document_id),
+                "assigned_reviewer_user_id": str(actor.user_id),
+            },
+        )
+        db.flush()
+        return _review_case_payload(case)
+
+    @app.post("/review-cases/{case_id}/cancel", status_code=status.HTTP_200_OK)
+    def cancel_review_case(
+        case_id: UUID,
+        actor: ReviewerActor,
+        _csrf: Annotated[None, Depends(require_csrf)],
+        db: DbSession,
+    ) -> dict[str, object]:
+        case = db.get(ReviewCase, case_id)
+        if case is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Review case not found.",
+            )
+        if case.status is ReviewCaseStatus.RESOLVED or case.status is ReviewCaseStatus.CANCELLED:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="The review case is already closed.",
+            )
+        case.status = ReviewCaseStatus.CANCELLED
+        case.resolution_code = "cancelled_by_reviewer"
+        append_audit_event(
+            db,
+            actor=actor,
+            event_type="review_case_cancelled",
+            target_type="review_case",
+            target_id=case.id,
+            details={"document_id": str(case.document_id)},
+        )
+        db.flush()
+        return _review_case_payload(case)
 
     return app
 

@@ -1,0 +1,20 @@
+$kind: http-request
+url: "{{base_url}}/review-cases/{{review_case_id}}/cancel"
+method: POST
+headers:
+  Accept: application/json
+  Cookie: idpp_session={{session_token}}
+  X-CSRF-Token: "{{csrf_token}}"
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('200 OK, 403 for submitters, or 404/409 for invalid case state', function () {
+        pm.expect([200, 403, 404, 409]).to.include(pm.response.code);
+      });
+      if (pm.response.code === 200) {
+        pm.test('case is cancelled', function () {
+          pm.expect(pm.response.json().status).to.eql('cancelled');
+        });
+      }
+    language: text/javascript
+order: 8000

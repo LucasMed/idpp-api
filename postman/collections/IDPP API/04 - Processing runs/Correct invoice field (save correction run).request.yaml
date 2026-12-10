@@ -13,13 +13,14 @@ body:
     {
       "field": "{{correction_field}}",
       "value": "{{correction_value}}",
-      "source": "{{correction_source}}"
+      "source": "{{correction_source}}",
+      "expected_run_id": {{expected_run_id}}
     }
 scripts:
   - type: afterResponse
     code: |-
-      pm.test('201 Created', function () {
-        pm.response.to.have.status(201);
+      pm.test('201 Created, or 409 when expected_run_id is stale', function () {
+        pm.expect([201, 409]).to.include(pm.response.code);
       });
       if (pm.response.code === 201) {
         var body = pm.response.json();

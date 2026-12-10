@@ -1,5 +1,8 @@
 $kind: http-request
 url: "{{base_url}}/review-cases?status=open"
+queryParams:
+  - key: status
+    value: "open"
 method: GET
 headers:
   Accept: application/json

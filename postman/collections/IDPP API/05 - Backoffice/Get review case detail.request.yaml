@@ -12,9 +12,12 @@ scripts:
       });
       if (pm.response.code === 200) {
         var body = pm.response.json();
-        pm.test('includes the case and its issues', function () {
+        pm.test('includes case context, current run, history and issues', function () {
           pm.expect(body).to.have.property('status');
-          pm.expect(body).to.have.property('priority');
+          pm.expect(body).to.have.property('document');
+          pm.expect(body).to.have.property('current_run');
+          pm.expect(body.run_history).to.be.an('array');
+          pm.expect(body.corrections).to.be.an('array');
           pm.expect(body.issues).to.be.an('array');
         });
       }
