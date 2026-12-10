@@ -50,10 +50,11 @@ APP_HTML = """<!doctype html>
         margin: 0;
         min-width: 20rem;
       }
-      .app-layout { display: grid; grid-template-columns: 15rem minmax(0, 1fr); min-height: 100vh; }
+      .app-layout { display: grid; grid-template-columns: 1fr; min-height: 100vh; }
       .app-sidebar {
         background: #1d2b3a;
         color: #dce8f2;
+        display: none;
         padding: var(--space-5) var(--space-4);
       }
       .brand { align-items: center; display: flex; gap: var(--space-2); margin-bottom: var(--space-6); }
@@ -97,14 +98,22 @@ APP_HTML = """<!doctype html>
         margin-top: var(--space-6);
         padding-top: var(--space-4);
       }
-      .app-main { min-width: 0; }
+      .app-main { align-items: center; display: flex; min-width: 0; }
       .app-shell { margin: 0 auto; max-width: 72rem; padding: var(--space-6) var(--space-5); }
-      .app-header { margin-bottom: var(--space-5); }
-      .app-header { align-items: flex-start; display: flex; justify-content: space-between; }
+      .app-header { display: none; margin-bottom: var(--space-5); }
       .app-header h1 { font-size: clamp(1.75rem, 3vw, 2.25rem); letter-spacing: -.025em; margin: 0; }
       .app-header p { color: var(--color-text-muted); margin: var(--space-2) 0 0; }
       .header-context { color: var(--color-text-muted); font-size: .8125rem; padding-top: var(--space-2); text-align: right; }
       .header-context strong { color: var(--color-text); display: block; font-size: .875rem; }
+      .login-card { margin: 0 auto; max-width: 28rem; }
+      .login-brand { align-items: center; display: flex; gap: var(--space-3); margin-bottom: var(--space-5); }
+      .login-brand .brand-mark { flex: 0 0 auto; }
+      .login-brand strong { color: var(--color-text); font-size: 1.25rem; }
+      .login-kicker { color: var(--color-text-muted); font-size: .875rem; margin: 0; }
+      body.authenticated .app-layout { grid-template-columns: 15rem minmax(0, 1fr); }
+      body.authenticated .app-sidebar { display: block; }
+      body.authenticated .app-main { align-items: stretch; }
+      body.authenticated .app-header { align-items: flex-start; display: flex; justify-content: space-between; }
       .message {
         border-radius: var(--radius-sm);
         min-height: 1.5rem;
@@ -265,7 +274,11 @@ APP_HTML = """<!doctype html>
             <div class="header-context"><strong>Backoffice</strong>Review workflow</div>
           </header>
           <p id="message" class="message" role="status"></p>
-    <form id="login-form" aria-labelledby="login-title">
+    <form id="login-form" class="login-card" aria-labelledby="login-title">
+      <div class="login-brand">
+        <span class="brand-mark">ID</span>
+        <div><strong>IDPP</strong><p class="login-kicker">Invoice document processing</p></div>
+      </div>
       <h2 id="login-title">Sign in</h2>
       <label>Username <input name="username" required autocomplete="username"></label>
       <label>Password <input name="password" type="password" required autocomplete="current-password"></label>
@@ -420,6 +433,7 @@ APP_HTML = """<!doctype html>
             body: JSON.stringify({username: loginForm.get("username"), password: loginForm.get("password")})
           });
           await refreshCsrf();
+          document.body.classList.add("authenticated");
           event.target.hidden = true;
           document.querySelector("#workspace").hidden = false;
           message("Signed in.");
