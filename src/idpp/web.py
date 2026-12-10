@@ -70,6 +70,7 @@ APP_HTML = """<!doctype html>
       }
       form h2, section h2 { font-size: 1.25rem; margin: 0 0 var(--space-2); }
       form p, section p { color: var(--color-text-muted); margin: 0 0 var(--space-4); }
+      form h3, section h3 { font-size: 1rem; margin: 0 0 var(--space-3); }
       label { color: var(--color-text); display: block; font-weight: 600; margin: var(--space-4) 0; }
       input, button { font: inherit; }
       input {
@@ -100,6 +101,7 @@ APP_HTML = """<!doctype html>
       button:hover { background: var(--color-primary-hover); border-color: var(--color-primary-hover); }
       button:disabled { cursor: not-allowed; opacity: .6; }
       table { border-collapse: collapse; margin: var(--space-4) 0; width: 100%; }
+      .table-container { overflow-x: auto; }
       th, td {
         border-bottom: 1px solid var(--color-border);
         padding: var(--space-3);
@@ -109,6 +111,56 @@ APP_HTML = """<!doctype html>
       th { background: var(--color-surface-muted); color: var(--color-text-muted); font-size: .875rem; }
       tbody tr:last-child td { border-bottom: 0; }
       td input { margin-top: 0; min-width: 10rem; }
+      .result-header {
+        align-items: flex-start;
+        display: flex;
+        gap: var(--space-4);
+        justify-content: space-between;
+      }
+      .result-eyebrow {
+        color: var(--color-text-muted);
+        font-size: .75rem;
+        font-weight: 700;
+        letter-spacing: .08em;
+        margin: 0 0 var(--space-1);
+        text-transform: uppercase;
+      }
+      .status-badge {
+        background: var(--color-primary-soft);
+        border: 1px solid #b9d1e4;
+        border-radius: 999px;
+        color: var(--color-primary);
+        font-size: .8125rem;
+        font-weight: 700;
+        padding: var(--space-1) var(--space-3);
+        white-space: nowrap;
+      }
+      .result-summary {
+        display: grid;
+        gap: var(--space-3);
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        margin: var(--space-4) 0;
+      }
+      .summary-item {
+        background: var(--color-surface-muted);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-sm);
+        padding: var(--space-3);
+      }
+      .summary-item span {
+        color: var(--color-text-muted);
+        display: block;
+        font-size: .8125rem;
+        margin-bottom: var(--space-1);
+      }
+      .summary-item strong { overflow-wrap: anywhere; }
+      .review-note {
+        background: var(--color-warning-soft);
+        border-left: 3px solid var(--color-warning);
+        color: var(--color-warning);
+        padding: var(--space-3);
+      }
+      .action-row { display: flex; flex-wrap: wrap; gap: var(--space-2); }
       .accepted {
         background: var(--color-success-soft);
         color: var(--color-success);
@@ -127,6 +179,7 @@ APP_HTML = """<!doctype html>
         margin-right: var(--space-2);
       }
       #correction-preview button:first-of-type:hover { background: #dcebf5; }
+      #correction-preview .action-row { margin-top: var(--space-4); }
       [hidden] { display: none; }
       #message { white-space: pre-wrap; }
     </style>
@@ -186,12 +239,21 @@ APP_HTML = """<!doctype html>
           </tr>`).join("");
         document.querySelector("#result").hidden = false;
         document.querySelector("#result").innerHTML = `
-          <h2>Run ${escapeHtml(run.processing_run_id)}</h2>
-          <p>Status: <strong>${escapeHtml(run.status)}</strong>; outcome: <strong>${escapeHtml(run.validation.outcome)}</strong></p>
-          <p>${escapeHtml(run.validation.reason_code || "No review reason")}</p>
-          <table><thead><tr><th>Field</th><th>State</th><th>Value</th><th>Evidence</th><th>Correction</th></tr></thead>
-          <tbody>${fields}</tbody></table>
-          <button id="save-correction" type="button">Save corrections</button>`;
+          <div class="result-header">
+            <div>
+              <p class="result-eyebrow">Processing run</p>
+              <h2>Run ${escapeHtml(run.processing_run_id)}</h2>
+            </div>
+            <span class="status-badge">${escapeHtml(run.status)}</span>
+          </div>
+          <div class="result-summary">
+            <div class="summary-item"><span>Status</span><strong>${escapeHtml(run.status)}</strong></div>
+            <div class="summary-item"><span>Validation outcome</span><strong>${escapeHtml(run.validation.outcome)}</strong></div>
+          </div>
+          <p class="review-note">${escapeHtml(run.validation.reason_code || "No review reason")}</p>
+          <div class="table-container"><table><thead><tr><th>Field</th><th>State</th><th>Value</th><th>Evidence</th><th>Correction</th></tr></thead>
+          <tbody>${fields}</tbody></table></div>
+          <div class="action-row"><button id="save-correction" type="button">Save corrections</button></div>`;
         document.querySelector("#save-correction").addEventListener("click", async () => {
           try {
             pendingCorrections = [...document.querySelectorAll("[data-field]")]
@@ -218,9 +280,9 @@ APP_HTML = """<!doctype html>
         document.querySelector("#result").innerHTML += `
           <section id="correction-preview"><h3>Review corrections</h3>
           <p>These values have not been saved yet. Check them before confirming.</p>
-          <table><thead><tr><th>Field</th><th>Entered value</th><th>Check</th></tr></thead><tbody>${warnings}</tbody></table>
-          <button id="edit-corrections" type="button">Edit corrections</button>
-          <button id="confirm-corrections" type="button">Confirm corrections</button></section>`;
+          <div class="table-container"><table><thead><tr><th>Field</th><th>Entered value</th><th>Check</th></tr></thead><tbody>${warnings}</tbody></table></div>
+          <div class="action-row"><button id="edit-corrections" type="button">Edit corrections</button>
+          <button id="confirm-corrections" type="button">Confirm corrections</button></div></section>`;
         document.querySelector("#save-correction").disabled = true;
         document.querySelector("#edit-corrections").addEventListener("click", () => {
           document.querySelector("#correction-preview").remove();
