@@ -141,7 +141,7 @@ def create_app(
             value=nonce,
             max_age=300,
             path="/",
-            secure=True,
+            secure=request.url.scheme == "https",
             httponly=True,
             samesite="strict",
         )
@@ -187,14 +187,14 @@ def create_app(
             max_age=settings.session_ttl_seconds,
             expires=datetime.now(UTC) + timedelta(seconds=settings.session_ttl_seconds),
             path="/",
-            secure=True,
+            secure=request.url.scheme == "https",
             httponly=True,
             samesite=settings.cookie_samesite,
         )
         response.delete_cookie(
             key=settings.login_nonce_cookie_name,
             path="/",
-            secure=True,
+            secure=request.url.scheme == "https",
             httponly=True,
             samesite="strict",
         )
@@ -506,7 +506,7 @@ def create_app(
         response.delete_cookie(
             key=settings.session_cookie_name,
             path="/",
-            secure=True,
+            secure=request.url.scheme == "https",
             httponly=True,
             samesite=settings.cookie_samesite,
         )
