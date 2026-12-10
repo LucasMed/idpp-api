@@ -155,6 +155,17 @@ APP_HTML = """<!doctype html>
         margin-bottom: var(--space-1);
       }
       .summary-item strong { overflow-wrap: anywhere; }
+      .empty-state {
+        background: var(--color-surface-muted);
+        border: 1px dashed var(--color-border-strong);
+        border-radius: var(--radius-sm);
+        color: var(--color-text-muted);
+        margin: var(--space-4) 0;
+        padding: var(--space-5);
+        text-align: center;
+      }
+      .empty-state strong { color: var(--color-text); display: block; margin-bottom: var(--space-1); }
+      .empty-state p { margin: 0; }
       .review-note {
         background: var(--color-warning-soft);
         border-left: 3px solid var(--color-warning);
@@ -247,7 +258,7 @@ APP_HTML = """<!doctype html>
       let currentRun = null;
       const renderRun = (run) => {
         currentRun = run;
-        const fields = (run.validation.fields || []).map((field) => `
+        const fieldRows = (run.validation.fields || []).map((field) => `
           <tr>
             <td>${escapeHtml(field.field)}</td>
             <td class="${escapeHtml(field.state)}">${escapeHtml(formatStateLabel(field.state))}</td>
@@ -255,6 +266,11 @@ APP_HTML = """<!doctype html>
             <td>${escapeHtml((field.evidence_refs || []).join(", "))}</td>
             <td>${field.state === "accepted" ? "" : `<input data-field="${escapeHtml(field.field)}" value="${escapeHtml(field.value || "")}" maxlength="500">`}</td>
           </tr>`).join("");
+        const fieldsMarkup = fieldRows
+          ? `<div class="table-container"><table><thead><tr><th>Field</th><th>State</th><th>Value</th><th>Evidence</th><th>Correction</th></tr></thead>
+          <tbody>${fieldRows}</tbody></table></div>
+          <div class="action-row"><button id="save-correction" type="button">Save corrections</button></div>`
+          : `<div class="empty-state"><strong>No extracted fields</strong><p>No fields are available for this processing run.</p></div>`;
         document.querySelector("#result").hidden = false;
         document.querySelector("#result").innerHTML = `
           <div class="result-header">
@@ -269,9 +285,8 @@ APP_HTML = """<!doctype html>
             <div class="summary-item"><span>Validation outcome</span><strong>${escapeHtml(formatStateLabel(run.validation.outcome))}</strong></div>
           </div>
           <p class="review-note">${escapeHtml(run.validation.reason_code || "No review reason")}</p>
-          <div class="table-container"><table><thead><tr><th>Field</th><th>State</th><th>Value</th><th>Evidence</th><th>Correction</th></tr></thead>
-          <tbody>${fields}</tbody></table></div>
-          <div class="action-row"><button id="save-correction" type="button">Save corrections</button></div>`;
+          ${fieldsMarkup}`;
+        if (!fieldRows) return;
         document.querySelector("#save-correction").addEventListener("click", async () => {
           try {
             pendingCorrections = [...document.querySelectorAll("[data-field]")]
