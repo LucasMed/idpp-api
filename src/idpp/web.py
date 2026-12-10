@@ -10,39 +10,156 @@ APP_HTML = """<!doctype html>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>IDPP invoice review</title>
     <style>
-      body { font: 16px system-ui, sans-serif; margin: 2rem auto; max-width: 60rem; padding: 0 1rem; }
-      form, section { border: 1px solid #ccd3da; border-radius: .5rem; margin: 1rem 0; padding: 1rem; }
-      label { display: block; margin: .5rem 0; }
-      input, button { font: inherit; padding: .4rem; }
-      button { cursor: pointer; }
-      table { border-collapse: collapse; width: 100%; }
-      th, td { border-bottom: 1px solid #e1e5e9; padding: .45rem; text-align: left; vertical-align: top; }
-      .accepted { color: #176b36; } .needs_review, .not_found { color: #9a4100; }
+      :root {
+        --color-background: #f3f6f9;
+        --color-surface: #ffffff;
+        --color-surface-muted: #f8fafc;
+        --color-border: #d7e0e8;
+        --color-border-strong: #b8c5d1;
+        --color-text: #1d2935;
+        --color-text-muted: #5e6d7b;
+        --color-primary: #245c8f;
+        --color-primary-hover: #19486f;
+        --color-primary-soft: #e8f1f8;
+        --color-success: #176b36;
+        --color-success-soft: #e8f5ed;
+        --color-warning: #9a4100;
+        --color-warning-soft: #fff3e8;
+        --color-danger: #a63232;
+        --font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        --font-size-base: 1rem;
+        --line-height-base: 1.5;
+        --space-1: .25rem;
+        --space-2: .5rem;
+        --space-3: .75rem;
+        --space-4: 1rem;
+        --space-5: 1.5rem;
+        --space-6: 2rem;
+        --radius-sm: .375rem;
+        --radius-md: .625rem;
+        --shadow-sm: 0 1px 2px rgb(22 36 50 / 8%);
+        --shadow-md: 0 8px 24px rgb(22 36 50 / 8%);
+        --focus-ring: 0 0 0 3px rgb(36 92 143 / 24%);
+      }
+
+      * { box-sizing: border-box; }
+      body {
+        background: var(--color-background);
+        color: var(--color-text);
+        font: var(--font-size-base) / var(--line-height-base) var(--font-family);
+        margin: 0;
+        min-width: 20rem;
+      }
+      .app-shell { margin: 0 auto; max-width: 68rem; padding: var(--space-6) var(--space-4); }
+      .app-header { margin-bottom: var(--space-5); }
+      .app-header h1 { font-size: clamp(1.75rem, 3vw, 2.25rem); letter-spacing: -.025em; margin: 0; }
+      .app-header p { color: var(--color-text-muted); margin: var(--space-2) 0 0; }
+      .message {
+        border-radius: var(--radius-sm);
+        min-height: 1.5rem;
+        padding: var(--space-2) var(--space-3);
+      }
+      .message:empty { padding: 0; }
+      form, section {
+        background: var(--color-surface);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+        box-shadow: var(--shadow-sm);
+        margin: var(--space-4) 0;
+        padding: var(--space-5);
+      }
+      form h2, section h2 { font-size: 1.25rem; margin: 0 0 var(--space-2); }
+      form p, section p { color: var(--color-text-muted); margin: 0 0 var(--space-4); }
+      label { color: var(--color-text); display: block; font-weight: 600; margin: var(--space-4) 0; }
+      input, button { font: inherit; }
+      input {
+        background: var(--color-surface);
+        border: 1px solid var(--color-border-strong);
+        border-radius: var(--radius-sm);
+        color: var(--color-text);
+        display: block;
+        margin-top: var(--space-2);
+        padding: .625rem .75rem;
+        width: 100%;
+      }
+      input:focus, button:focus-visible {
+        border-color: var(--color-primary);
+        box-shadow: var(--focus-ring);
+        outline: none;
+      }
+      button {
+        background: var(--color-primary);
+        border: 1px solid var(--color-primary);
+        border-radius: var(--radius-sm);
+        color: #fff;
+        cursor: pointer;
+        font-weight: 650;
+        padding: .625rem 1rem;
+        transition: background-color .15s ease, border-color .15s ease;
+      }
+      button:hover { background: var(--color-primary-hover); border-color: var(--color-primary-hover); }
+      button:disabled { cursor: not-allowed; opacity: .6; }
+      table { border-collapse: collapse; margin: var(--space-4) 0; width: 100%; }
+      th, td {
+        border-bottom: 1px solid var(--color-border);
+        padding: var(--space-3);
+        text-align: left;
+        vertical-align: top;
+      }
+      th { background: var(--color-surface-muted); color: var(--color-text-muted); font-size: .875rem; }
+      tbody tr:last-child td { border-bottom: 0; }
+      td input { margin-top: 0; min-width: 10rem; }
+      .accepted {
+        background: var(--color-success-soft);
+        color: var(--color-success);
+        font-weight: 650;
+      }
+      .needs_review, .not_found {
+        background: var(--color-warning-soft);
+        color: var(--color-warning);
+        font-weight: 650;
+      }
+      #correction-preview { background: var(--color-primary-soft); border-color: #b9d1e4; box-shadow: none; }
+      #correction-preview button:first-of-type {
+        background: transparent;
+        border-color: var(--color-primary);
+        color: var(--color-primary);
+        margin-right: var(--space-2);
+      }
+      #correction-preview button:first-of-type:hover { background: #dcebf5; }
       [hidden] { display: none; }
       #message { white-space: pre-wrap; }
     </style>
   </head>
   <body>
-    <h1>IDPP invoice review</h1>
-    <p id="message" role="status"></p>
-    <form id="login-form">
-      <h2>Sign in</h2>
+    <main class="app-shell">
+      <header class="app-header">
+        <h1>IDPP invoice review</h1>
+        <p>Process documents and review extracted invoice data.</p>
+      </header>
+      <p id="message" class="message" role="status"></p>
+    <form id="login-form" aria-labelledby="login-title">
+      <h2 id="login-title">Sign in</h2>
       <label>Username <input name="username" required autocomplete="username"></label>
       <label>Password <input name="password" type="password" required autocomplete="current-password"></label>
-      <button>Sign in</button>
+      <button type="submit">Sign in</button>
     </form>
-    <section id="workspace" hidden>
-      <h2>Process invoice</h2>
-      <form id="upload-form">
+    <section id="workspace" aria-labelledby="workspace-title" hidden>
+      <h2 id="workspace-title">Process invoice</h2>
+      <p>Upload an invoice or load an existing processing run to review its extracted fields.</p>
+      <form id="upload-form" aria-labelledby="upload-title">
+        <h3 id="upload-title">Upload document</h3>
         <label>Invoice file <input name="file" type="file" accept=".pdf,.jpg,.jpeg,.png" required></label>
-        <button>Upload and process</button>
+        <button type="submit">Upload and process</button>
       </form>
-      <form id="status-form">
+      <form id="status-form" aria-labelledby="status-title">
+        <h3 id="status-title">Load processing run</h3>
         <label>Processing run ID <input name="run_id" required></label>
-        <button>Load status</button>
+        <button type="submit">Load status</button>
       </form>
       <div id="result" hidden></div>
     </section>
+    </main>
     <script>
       let csrfToken = null;
       const message = (text) => { document.querySelector("#message").textContent = text; };
