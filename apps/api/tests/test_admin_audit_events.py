@@ -182,6 +182,20 @@ def test_audit_log_rejects_invalid_date_range_and_paginates(
     )
     assert naive_invalid.status_code == 422
 
+    blank_optional = client.get(
+        "/admin/audit-events",
+        params={
+            "actor_user_id": "",
+            "target_id": "",
+            "target_type": "",
+            "action": "",
+            "from": "",
+            "to": "",
+        },
+    )
+    assert blank_optional.status_code == 200
+    assert len(blank_optional.json()) == 3
+
     page = client.get(
         "/admin/audit-events",
         params={"limit": 1, "offset": 1},

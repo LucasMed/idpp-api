@@ -406,30 +406,6 @@
                                 {
                                     "key": "offset",
                                     "value": "0"
-                                },
-                                {
-                                    "key": "actor_user_id",
-                                    "value": ""
-                                },
-                                {
-                                    "key": "target_type",
-                                    "value": ""
-                                },
-                                {
-                                    "key": "target_id",
-                                    "value": ""
-                                },
-                                {
-                                    "key": "action",
-                                    "value": ""
-                                },
-                                {
-                                    "key": "from",
-                                    "value": ""
-                                },
-                                {
-                                    "key": "to",
-                                    "value": ""
                                 }
                             ]
                         }
