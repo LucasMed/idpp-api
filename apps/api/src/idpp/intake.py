@@ -225,6 +225,9 @@ def sync_review_case(
         case.status = ReviewCaseStatus.RESOLVED
         case.resolution_code = "validation_completed"
         case.resolved_at = now
+        case.resolution_note = None
+        case.reopen_reason = None
+        case.reopen_note = None
         return case
 
     if case is None:
@@ -242,4 +245,7 @@ def sync_review_case(
         case.status = ReviewCaseStatus.OPEN
     case.resolution_code = None
     case.resolved_at = None
+    case.resolution_note = None
+    case.reopen_reason = None
+    case.reopen_note = None
     return case

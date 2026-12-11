@@ -69,6 +69,8 @@ from idpp.schemas import (
     InvoiceCorrectionInput,
     InvoiceCorrectionsInput,
     LoginInput,
+    ReviewCaseReopenInput,
+    ReviewCaseResolveInput,
     UserCreateInput,
     UserUpdateInput,
 )
@@ -767,6 +769,106 @@ def create_app(
         db.flush()
         return _review_case_payload(case)
 
+    @app.post("/review-cases/{case_id}/resolve", status_code=status.HTTP_200_OK)
+    def resolve_review_case(
+        case_id: UUID,
+        payload: ReviewCaseResolveInput,
+        actor: ReviewerActor,
+        _csrf: Annotated[None, Depends(require_csrf)],
+        db: DbSession,
+    ) -> dict[str, object]:
+        case = db.get(ReviewCase, case_id)
+        if case is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Review case not found.",
+            )
+        if (
+            payload.expected_run_id != case.current_run_id
+            or payload.expected_updated_at != case.updated_at
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="The review case changed since it was loaded. Reload and try again.",
+            )
+        if case.status not in {ReviewCaseStatus.OPEN, ReviewCaseStatus.IN_REVIEW}:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Only open or in-review cases can be resolved.",
+            )
+
+        case.status = ReviewCaseStatus.RESOLVED
+        case.resolution_code = payload.resolution_code
+        case.resolution_note = payload.note.strip() if payload.note else None
+        case.reopen_reason = None
+        case.reopen_note = None
+        case.resolved_at = datetime.now(UTC)
+        append_audit_event(
+            db,
+            actor=actor,
+            event_type="review_case_resolved",
+            target_type="review_case",
+            target_id=case.id,
+            details={
+                "document_id": str(case.document_id),
+                "current_run_id": str(case.current_run_id),
+                "resolution_code": case.resolution_code,
+                "note": case.resolution_note,
+            },
+        )
+        db.flush()
+        return _review_case_payload(case)
+
+    @app.post("/review-cases/{case_id}/reopen", status_code=status.HTTP_200_OK)
+    def reopen_review_case(
+        case_id: UUID,
+        payload: ReviewCaseReopenInput,
+        actor: ReviewerActor,
+        _csrf: Annotated[None, Depends(require_csrf)],
+        db: DbSession,
+    ) -> dict[str, object]:
+        case = db.get(ReviewCase, case_id)
+        if case is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Review case not found.",
+            )
+        if (
+            payload.expected_run_id != case.current_run_id
+            or payload.expected_updated_at != case.updated_at
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="The review case changed since it was loaded. Reload and try again.",
+            )
+        if case.status is not ReviewCaseStatus.RESOLVED:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Only resolved cases can be reopened.",
+            )
+
+        case.status = ReviewCaseStatus.OPEN
+        case.resolution_code = None
+        case.resolution_note = None
+        case.resolved_at = None
+        case.reopen_reason = payload.reason
+        case.reopen_note = payload.note.strip() if payload.note else None
+        append_audit_event(
+            db,
+            actor=actor,
+            event_type="review_case_reopened",
+            target_type="review_case",
+            target_id=case.id,
+            details={
+                "document_id": str(case.document_id),
+                "current_run_id": str(case.current_run_id),
+                "reason": case.reopen_reason,
+                "note": case.reopen_note,
+            },
+        )
+        db.flush()
+        return _review_case_payload(case)
+
     @app.post("/review-cases/{case_id}/cancel", status_code=status.HTTP_200_OK)
     def cancel_review_case(
         case_id: UUID,
@@ -787,6 +889,9 @@ def create_app(
             )
         case.status = ReviewCaseStatus.CANCELLED
         case.resolution_code = "cancelled_by_reviewer"
+        case.resolution_note = None
+        case.reopen_reason = None
+        case.reopen_note = None
         append_audit_event(
             db,
             actor=actor,
@@ -842,6 +947,9 @@ def _review_case_payload(case: ReviewCase) -> dict[str, object]:
             str(case.assigned_reviewer_user_id) if case.assigned_reviewer_user_id else None
         ),
         "resolution_code": case.resolution_code,
+        "resolution_note": case.resolution_note,
+        "reopen_reason": case.reopen_reason,
+        "reopen_note": case.reopen_note,
         "created_at": case.created_at.isoformat(),
         "updated_at": case.updated_at.isoformat(),
         "resolved_at": case.resolved_at.isoformat() if case.resolved_at else None,
