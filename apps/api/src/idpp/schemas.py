@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
@@ -62,3 +63,17 @@ class InvoiceCorrectionsInput(StrictInput):
         ):
             raise ValueError("Batch expected_run_id must be provided at the top level.")
         return self
+
+
+class ReviewCaseResolveInput(StrictInput):
+    resolution_code: Literal["manual_review", "duplicate", "false_positive", "other"]
+    note: str | None = Field(default=None, max_length=500)
+    expected_run_id: UUID
+    expected_updated_at: datetime
+
+
+class ReviewCaseReopenInput(StrictInput):
+    reason: Literal["correction_needed", "incorrect_resolution", "new_evidence"]
+    note: str | None = Field(default=None, max_length=500)
+    expected_run_id: UUID
+    expected_updated_at: datetime

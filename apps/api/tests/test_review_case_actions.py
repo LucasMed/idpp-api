@@ -227,3 +227,188 @@ def test_submitter_cannot_take_or_cancel_cases(engine, tmp_path) -> None:
     assert assign.status_code == 403
     assert cancel.status_code == 403
     client.close()
+
+
+def test_reviewer_can_resolve_and_reopen_an_open_case(engine, tmp_path) -> None:
+    create_test_user(engine, "manual-submitter", role=UserRole.SUBMITTER)
+    create_test_user(engine, "manual-reviewer", role=UserRole.REVIEWER)
+    client = upload_client(
+        engine,
+        tmp_path / "private-documents",
+        invoice_extractor=_extractor(InvoiceFieldName.ISSUER_TAX_ID),
+    )
+    login(client, "manual-submitter")
+    _upload(client)
+    login(client, "manual-reviewer")
+    case = client.get("/review-cases").json()[0]
+
+    resolved = client.post(
+        f"/review-cases/{case['id']}/resolve",
+        json={
+            "resolution_code": "manual_review",
+            "note": "  Verified against source documents.  ",
+            "expected_run_id": case["current_run_id"],
+            "expected_updated_at": case["updated_at"],
+        },
+        headers=csrf_headers(client),
+    )
+
+    assert resolved.status_code == 200
+    assert resolved.json()["status"] == "resolved"
+    assert resolved.json()["resolution_code"] == "manual_review"
+    assert resolved.json()["resolution_note"] == "Verified against source documents."
+
+    reopened = client.post(
+        f"/review-cases/{case['id']}/reopen",
+        json={
+            "reason": "new_evidence",
+            "note": "  New source received.  ",
+            "expected_run_id": resolved.json()["current_run_id"],
+            "expected_updated_at": resolved.json()["updated_at"],
+        },
+        headers=csrf_headers(client),
+    )
+
+    assert reopened.status_code == 200
+    assert reopened.json()["status"] == "open"
+    assert reopened.json()["resolution_code"] is None
+    assert reopened.json()["reopen_reason"] == "new_evidence"
+    assert reopened.json()["reopen_note"] == "New source received."
+
+    with Session(engine) as session:
+        events = session.scalars(
+            select(AuditEvent).where(
+                AuditEvent.event_type.in_(
+                    ["review_case_resolved", "review_case_reopened"]
+                )
+            )
+        ).all()
+    assert {event.event_type for event in events} == {
+        "review_case_resolved",
+        "review_case_reopened",
+    }
+    client.close()
+
+
+def test_manual_actions_require_csrf_and_reviewer_role(engine, tmp_path) -> None:
+    create_test_user(engine, "action-csrf-submitter", role=UserRole.SUBMITTER)
+    create_test_user(engine, "action-csrf-reviewer", role=UserRole.REVIEWER)
+    client = upload_client(
+        engine,
+        tmp_path / "private-documents",
+        invoice_extractor=_extractor(InvoiceFieldName.ISSUER_TAX_ID),
+    )
+    login(client, "action-csrf-submitter")
+    _upload(client)
+    login(client, "action-csrf-reviewer")
+    case = client.get("/review-cases").json()[0]
+    payload = {
+        "resolution_code": "manual_review",
+        "expected_run_id": case["current_run_id"],
+        "expected_updated_at": case["updated_at"],
+    }
+
+    assert client.post(
+        f"/review-cases/{case['id']}/resolve",
+        json=payload,
+    ).status_code == 403
+
+    login(client, "action-csrf-submitter")
+    assert client.post(
+        f"/review-cases/{case['id']}/resolve",
+        json=payload,
+        headers=csrf_headers(client),
+    ).status_code == 403
+    client.close()
+
+
+def test_manual_actions_reject_stale_state_and_invalid_transitions(engine, tmp_path) -> None:
+    create_test_user(engine, "stale-submitter", role=UserRole.SUBMITTER)
+    create_test_user(engine, "stale-reviewer", role=UserRole.REVIEWER)
+    client = upload_client(
+        engine,
+        tmp_path / "private-documents",
+        invoice_extractor=_extractor(InvoiceFieldName.ISSUER_TAX_ID),
+    )
+    login(client, "stale-submitter")
+    _upload(client)
+    login(client, "stale-reviewer")
+    case = client.get("/review-cases").json()[0]
+    headers = csrf_headers(client)
+
+    stale_run = client.post(
+        f"/review-cases/{case['id']}/resolve",
+        json={
+            "resolution_code": "manual_review",
+            "expected_run_id": str(UUID(int=1)),
+            "expected_updated_at": case["updated_at"],
+        },
+        headers=headers,
+    )
+    assert stale_run.status_code == 409
+
+    stale_case = client.post(
+        f"/review-cases/{case['id']}/resolve",
+        json={
+            "resolution_code": "manual_review",
+            "expected_run_id": case["current_run_id"],
+            "expected_updated_at": "2000-01-01T00:00:00Z",
+        },
+        headers=headers,
+    )
+    assert stale_case.status_code == 409
+
+    cancelled = client.post(
+        f"/review-cases/{case['id']}/cancel",
+        headers=headers,
+    )
+    assert cancelled.status_code == 200
+    reopen = client.post(
+        f"/review-cases/{case['id']}/reopen",
+        json={
+            "reason": "new_evidence",
+            "expected_run_id": cancelled.json()["current_run_id"],
+            "expected_updated_at": cancelled.json()["updated_at"],
+        },
+        headers=headers,
+    )
+    assert reopen.status_code == 409
+    client.close()
+
+
+def test_manual_action_payloads_reject_unknown_codes_and_long_notes(engine, tmp_path) -> None:
+    create_test_user(engine, "payload-submitter", role=UserRole.SUBMITTER)
+    create_test_user(engine, "payload-reviewer", role=UserRole.REVIEWER)
+    client = upload_client(
+        engine,
+        tmp_path / "private-documents",
+        invoice_extractor=_extractor(InvoiceFieldName.ISSUER_TAX_ID),
+    )
+    login(client, "payload-submitter")
+    _upload(client)
+    login(client, "payload-reviewer")
+    case = client.get("/review-cases").json()[0]
+
+    unknown = client.post(
+        f"/review-cases/{case['id']}/resolve",
+        json={
+            "resolution_code": "unknown",
+            "expected_run_id": case["current_run_id"],
+            "expected_updated_at": case["updated_at"],
+        },
+        headers=csrf_headers(client),
+    )
+    assert unknown.status_code == 422
+
+    long_note = client.post(
+        f"/review-cases/{case['id']}/resolve",
+        json={
+            "resolution_code": "manual_review",
+            "note": "x" * 501,
+            "expected_run_id": case["current_run_id"],
+            "expected_updated_at": case["updated_at"],
+        },
+        headers=csrf_headers(client),
+    )
+    assert long_note.status_code == 422
+    client.close()

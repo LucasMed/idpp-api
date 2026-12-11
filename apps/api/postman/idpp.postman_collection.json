@@ -946,6 +946,8 @@
                                     "    pm.expect(body.corrections).to.be.an('array');",
                                     "    pm.expect(body.issues).to.be.an('array');",
                                     "  });",
+                                    "  pm.collectionVariables.set('review_case_current_run_id', body.current_run_id);",
+                                    "  pm.collectionVariables.set('review_case_updated_at', body.updated_at);",
                                     "}"
                                 ]
                             }
@@ -1006,6 +1008,118 @@
                             }
                         ],
                         "url": "{{base_url}}/review-cases/{{review_case_id}}/assign"
+                    },
+                    "response": []
+                },
+                {
+                    "name": "Resolve review case",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('200 OK, 403 for submitters, or 404/409/422 for invalid state or payload', function () {",
+                                    "  pm.expect([200, 403, 404, 409, 422]).to.include(pm.response.code);",
+                                    "});",
+                                    "if (pm.response.code === 200) {",
+                                    "  var body = pm.response.json();",
+                                    "  pm.collectionVariables.set('review_case_updated_at', body.updated_at);",
+                                    "  pm.test('case is resolved manually', function () {",
+                                    "    pm.expect(body.status).to.eql('resolved');",
+                                    "    pm.expect(body.resolution_code).to.eql('manual_review');",
+                                    "  });",
+                                    "}"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Cookie",
+                                "value": "idpp_session={{session_token}}"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrf_token}}"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"resolution_code\": \"manual_review\",\n  \"note\": \"Verified against source documents.\",\n  \"expected_run_id\": \"{{review_case_current_run_id}}\",\n  \"expected_updated_at\": \"{{review_case_updated_at}}\"\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        },
+                        "url": "{{base_url}}/review-cases/{{review_case_id}}/resolve"
+                    },
+                    "response": []
+                },
+                {
+                    "name": "Reopen review case",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('200 OK, 403 for submitters, or 404/409/422 for invalid state or payload', function () {",
+                                    "  pm.expect([200, 403, 404, 409, 422]).to.include(pm.response.code);",
+                                    "});",
+                                    "if (pm.response.code === 200) {",
+                                    "  var body = pm.response.json();",
+                                    "  pm.collectionVariables.set('review_case_updated_at', body.updated_at);",
+                                    "  pm.test('case is reopened', function () {",
+                                    "    pm.expect(body.status).to.eql('open');",
+                                    "    pm.expect(body.reopen_reason).to.eql('new_evidence');",
+                                    "  });",
+                                    "}"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Cookie",
+                                "value": "idpp_session={{session_token}}"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrf_token}}"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"reason\": \"new_evidence\",\n  \"note\": \"New source evidence received.\",\n  \"expected_run_id\": \"{{review_case_current_run_id}}\",\n  \"expected_updated_at\": \"{{review_case_updated_at}}\"\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        },
+                        "url": "{{base_url}}/review-cases/{{review_case_id}}/reopen"
                     },
                     "response": []
                 },
@@ -1165,6 +1279,16 @@
         },
         {
             "key": "review_case_id",
+            "value": "",
+            "type": "string"
+        },
+        {
+            "key": "review_case_current_run_id",
+            "value": "",
+            "type": "string"
+        },
+        {
+            "key": "review_case_updated_at",
             "value": "",
             "type": "string"
         },

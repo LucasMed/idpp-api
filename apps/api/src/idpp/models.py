@@ -697,6 +697,9 @@ class ReviewCase(Base):
         ForeignKey("users.id", ondelete="RESTRICT"),
     )
     resolution_code: Mapped[str | None] = mapped_column(String(60))
+    resolution_note: Mapped[str | None] = mapped_column(Text)
+    reopen_reason: Mapped[str | None] = mapped_column(String(60))
+    reopen_note: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
