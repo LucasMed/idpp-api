@@ -239,6 +239,12 @@ APP_HTML = """<!doctype html>
       .field-value-content { display: block; overflow-wrap: anywhere; }
       .field-evidence, .field-reason { color: var(--color-text-muted); font-size: .8125rem; margin: var(--space-3) 0 0; }
       .field-correction { font-size: .875rem; margin-bottom: 0; }
+      .upload-dropzone { background: var(--color-surface-muted); border: 1px dashed var(--color-border-strong); border-radius: var(--radius-sm); padding: var(--space-5); text-align: center; }
+      .upload-dropzone.is-dragging, .upload-dropzone:focus-within { background: var(--color-primary-soft); border-color: var(--color-primary); box-shadow: var(--focus-ring); }
+      .upload-dropzone strong { display: block; }
+      .upload-dropzone p { margin: var(--space-1) 0 var(--space-3); }
+      .upload-dropzone input { margin: 0 auto; max-width: 20rem; }
+      .upload-file-name { color: var(--color-primary); display: block; font-size: .875rem; font-weight: 650; margin-top: var(--space-3); overflow-wrap: anywhere; }
       .field-correction input { margin-top: var(--space-1); }
       .result-eyebrow {
         color: var(--color-text-muted);
@@ -475,7 +481,12 @@ APP_HTML = """<!doctype html>
       </section>
       <form id="upload-form" aria-labelledby="upload-title">
         <h3 id="upload-title">Upload document</h3>
-        <label>Invoice file <input name="file" type="file" accept=".pdf,.jpg,.jpeg,.png" required></label>
+        <div id="upload-dropzone" class="upload-dropzone" role="button" tabindex="0" aria-controls="invoice-file">
+          <strong>Drop an invoice here</strong>
+          <p>or choose a PDF, JPEG, or PNG file</p>
+          <input id="invoice-file" name="file" type="file" accept=".pdf,.jpg,.jpeg,.png" required>
+          <span id="upload-file-name" class="upload-file-name">No file selected</span>
+        </div>
         <button type="submit">Upload and process</button>
       </form>
       <form id="status-form" aria-labelledby="status-title">
@@ -868,6 +879,47 @@ APP_HTML = """<!doctype html>
       const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (char) =>
         ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[char]));
       const loadRun = async (runId) => renderRun(await api(`/processing-runs/${encodeURIComponent(runId)}`));
+      const uploadInput = document.querySelector("#invoice-file");
+      const uploadDropzone = document.querySelector("#upload-dropzone");
+      const uploadFileName = document.querySelector("#upload-file-name");
+      const selectUploadFile = (file) => {
+        if (!file) {
+          uploadFileName.textContent = "No file selected";
+          return false;
+        }
+        const extension = file.name.toLowerCase().split(".").pop();
+        if (!["pdf", "jpg", "jpeg", "png"].includes(extension)) {
+          uploadInput.value = "";
+          uploadFileName.textContent = "No file selected";
+          message("Select a PDF, JPEG, or PNG file.", "error");
+          return false;
+        }
+        uploadFileName.textContent = `${file.name} · ${Math.ceil(file.size / 1024)} KB`;
+        return true;
+      };
+      uploadInput.addEventListener("click", (event) => event.stopPropagation());
+      uploadInput.addEventListener("change", (event) => selectUploadFile(event.target.files[0]));
+      uploadDropzone.addEventListener("click", () => uploadInput.click());
+      uploadDropzone.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          uploadInput.click();
+        }
+      });
+      uploadDropzone.addEventListener("dragover", (event) => {
+        event.preventDefault();
+        uploadDropzone.classList.add("is-dragging");
+      });
+      uploadDropzone.addEventListener("dragleave", () => uploadDropzone.classList.remove("is-dragging"));
+      uploadDropzone.addEventListener("drop", (event) => {
+        event.preventDefault();
+        uploadDropzone.classList.remove("is-dragging");
+        const file = event.dataTransfer.files[0];
+        if (file) {
+          uploadInput.files = event.dataTransfer.files;
+          selectUploadFile(file);
+        }
+      });
       document.querySelector("#login-form").addEventListener("submit", async (event) => {
         event.preventDefault();
         const submitButton = event.target.querySelector('button[type="submit"]');
@@ -902,6 +954,7 @@ APP_HTML = """<!doctype html>
       document.querySelector("#upload-form").addEventListener("submit", async (event) => {
         event.preventDefault();
         const submitButton = event.target.querySelector('button[type="submit"]');
+        if (!selectUploadFile(uploadInput.files[0])) return;
         setButtonBusy(submitButton, true, "Processing document…");
         message("Processing document…", "loading");
         try {
