@@ -13,6 +13,8 @@ IDPP is a monorepo for invoice document processing. Applications live under
 The API's features, setup instructions, and test commands are documented in
 [`apps/api/README.md`](apps/api/README.md). Workspace-level Docker Compose files,
 `.env.example`, and the PostgreSQL test runner remain at the repository root.
+For backoffice-specific startup steps and development commands, see
+[`apps/backoffice/README.md`](apps/backoffice/README.md).
 
 ## Local setup
 

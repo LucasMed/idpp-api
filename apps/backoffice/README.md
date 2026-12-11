@@ -1,43 +1,129 @@
 # IDPP Backoffice
 
-The backoffice is a React + TypeScript application built with Vite. It uses the
-API's existing server-side sessions and CSRF protection; session credentials
-are held in HttpOnly cookies, and the CSRF token is kept in memory only.
+The backoffice is the internal operations interface for invoice intake and
+review. Run it alongside the FastAPI service; Vite proxies API requests so the
+browser uses one origin for the app, session cookies, and CSRF-protected actions.
 
-## Local development
+## Quick start
 
-Start the API by following the setup guide in [`../api/README.md`](../api/README.md),
-then run the backoffice from this directory:
+### Prerequisites
+
+- Node.js `20.19+` or `22.12+`, with npm.
+- Python 3.12 and Docker Compose for the API and PostgreSQL.
+- Tesseract 5.5.5 with `spa` and `eng` language data, plus Ollama with the
+  configured invoice model, to process uploaded documents.
+
+For backend details and all configuration options, see the
+[API setup guide](../api/README.md).
+
+### 1. Configure and start the API
+
+Run these commands from the **repository root**. On a first setup, copy the
+example environment file only if `.env` does not already exist:
 
 ```sh
+cp .env.example .env
+```
+
+Set `IDPP_DB_PASSWORD`, the matching password in `IDPP_DATABASE_URL`, and a
+private `IDPP_CSRF_SECRET` of at least 32 characters in `.env` before starting
+the database.
+
+Then install the API, start PostgreSQL, apply migrations, and create the first
+administrator:
+
+```sh
+python3.12 -m venv .venv
+(cd apps/api && ../../.venv/bin/python -m pip install -e '.[dev]')
+docker compose up -d --wait db
+.venv/bin/alembic -c apps/api/alembic.ini upgrade head
+.venv/bin/python -m idpp.bootstrap_admin
+```
+
+The bootstrap command prompts you to create the first administrator; use that
+account to sign in.
+
+In this terminal, start the API and leave it running:
+
+```sh
+.venv/bin/uvicorn idpp.app:create_app --factory --reload
+```
+
+Confirm that the API is ready at `http://127.0.0.1:8000/healthz` and returns
+`{"status":"ok"}`.
+
+### 2. Start the backoffice
+
+Open a second terminal:
+
+```sh
+cd apps/backoffice
 npm ci
 npm run dev
 ```
 
-Vite proxies `/auth`, `/admin`, `/documents`, `/processing-runs`,
-`/review-cases`, `/intake-attempts`, and `/healthz` to
-`http://127.0.0.1:8000`. Set `VITE_API_PROXY_TARGET` in the environment to use a
-different local API address.
+Open the local URL printed by Vite (by default
+[`http://localhost:5173`](http://localhost:5173)) and sign in with the
+administrator created above.
 
-The production deployment must serve the compiled Vite assets and reverse
-proxy those same API paths to FastAPI on the same origin. This preserves the
-existing cookie and CSRF model without storing authentication tokens in browser
-storage.
+## Development commands
 
-## Checks
+Run these from `apps/backoffice/`:
+
+| Command | Purpose |
+|---|---|
+| `npm run dev` | Start the Vite development server. |
+| `npm run typecheck` | Run the TypeScript project check. |
+| `npm run lint` | Lint the React and TypeScript source. |
+| `npm run build` | Type-check and create production assets in `dist/`. |
+| `npm run preview` | Preview the production build locally. |
+
+## API connection
+
+In development, Vite proxies `/auth`, `/admin`, `/documents`,
+`/processing-runs`, `/review-cases`, `/intake-attempts`, and `/healthz` to
+`http://127.0.0.1:8000`. To use another API address, set
+`VITE_API_PROXY_TARGET`, for example:
 
 ```sh
-npm run typecheck
-npm run lint
-npm run build
+VITE_API_PROXY_TARGET=http://127.0.0.1:9000 npm run dev
 ```
 
-## Included workflows
+Production must serve the compiled frontend and reverse proxy those same paths
+to FastAPI on the **same origin**. The repository does not currently include a
+production web-server configuration; the hosting environment must provide this
+proxy.
 
-- Role-aware overview, document register, review queue, and account navigation.
-- Private PDF/image previews, deterministic validation details, and integrity
-  verification.
-- Versioned batch corrections with a confirmation preview and expected-run
-  concurrency check.
-- Auditable case assignment/cancellation, processing history, and administrator
-  account management.
+## Workflows and access
+
+| Role | Main workflows |
+|---|---|
+| Submitter | Upload documents and review their own intake attempts. |
+| Reviewer | Work the review queue, inspect private documents, make versioned corrections, and verify processing integrity. |
+| Administrator | Reviewer workflows plus user and role management. |
+
+The API enforces authorization. Frontend navigation only reflects the current
+role and is not an authorization boundary.
+
+## Session and document security
+
+- Session credentials use the API's HttpOnly cookie; the frontend does not put
+  session tokens in `localStorage` or `sessionStorage`.
+- The CSRF token is kept in application memory and sent with state-changing API
+  requests.
+- Uploaded files remain private and are displayed through authenticated API
+  routes.
+- The default local file-storage path is `data/private-documents`; keep `.env`,
+  database credentials, and uploaded files out of version control.
+
+## Troubleshooting
+
+| Symptom | Check |
+|---|---|
+| Backoffice reports it cannot reach the API | Verify the API is running and `GET http://127.0.0.1:8000/healthz` responds. If needed, set `VITE_API_PROXY_TARGET`. |
+| Login is rejected | Use the administrator account created by `idpp.bootstrap_admin`; check that the database is running and migrations were applied. |
+| Upload processing fails | Check that Tesseract and the required language data are installed, and that Ollama is running with the configured model. |
+| Dependencies or build are out of date | From this directory, run `npm ci`, then `npm run typecheck`, `npm run lint`, and `npm run build`. |
+
+For PostgreSQL, OCR, Ollama, and API test setup, continue with the
+[API setup guide](../api/README.md).
