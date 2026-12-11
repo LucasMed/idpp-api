@@ -56,8 +56,8 @@ BLOCKING_EXTRACTION_REASONS = frozenset(
     }
 )
 
-# Document-level reasons describe the source extraction, not any one field, so
-# confirming a single field value cannot resolve them. They survive corrections.
+# Keep source-extraction blockers while corrected fields still leave validation
+# incomplete; a fully validated, reviewer-confirmed correction can clear them.
 CORRECTION_PRESERVED_REASONS = frozenset(
     {NO_INVOICE_CANDIDATES, PARTIAL_PAGE_EVIDENCE, *BLOCKING_EXTRACTION_REASONS}
 )
@@ -387,7 +387,10 @@ def apply_human_correction(
         partial=False,
         has_candidates=True,
     )
-    if validation.issue_reason_code in CORRECTION_PRESERVED_REASONS:
+    if (
+        validation.issue_reason_code in CORRECTION_PRESERVED_REASONS
+        and finalized.outcome is ExtractionOutcome.NEEDS_REVIEW
+    ):
         return InvoiceValidation(
             fields=finalized.fields,
             taxes=finalized.taxes,

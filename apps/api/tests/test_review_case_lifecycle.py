@@ -5,6 +5,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from idpp.extraction import EvidenceFragmentData, ExtractionMethod, ExtractionResult, PageExtraction
 from idpp.invoice_extraction import (
     InvoiceExtractionResponse,
     InvoiceFieldName,
@@ -14,6 +15,7 @@ from idpp.models import ProcessingRun, ReviewCase, ReviewCaseStatus, UserRole
 from tests.conftest import create_test_user, csrf_headers, login
 from tests.test_document_ingestion import (
     PDF_BYTES,
+    StaticDocumentExtractor,
     StaticInvoiceExtractor,
     upload_client,
 )
@@ -117,6 +119,75 @@ def test_review_case_follows_the_current_run(engine, tmp_path) -> None:
     assert cases[0]["current_run_id"] == correction.json()["processing_run_id"]
     assert cases[0]["status"] == "resolved"
     assert cases[0]["resolution_code"] == "validation_completed"
+    client.close()
+
+
+def test_reviewer_correction_resolves_case_after_partial_page_extraction(engine, tmp_path) -> None:
+    create_test_user(engine, "partial-submitter", role=UserRole.SUBMITTER)
+    create_test_user(engine, "partial-reviewer", role=UserRole.REVIEWER)
+    client = upload_client(
+        engine,
+        tmp_path / "private-documents",
+        document_extractor=StaticDocumentExtractor(
+            ExtractionResult(
+                pages=(
+                    PageExtraction(
+                        page_number=1,
+                        text="Fixture invoice text",
+                        method=ExtractionMethod.PDF_TEXT,
+                        engine="test-engine",
+                        engine_version="1",
+                        evidence=(
+                            EvidenceFragmentData(
+                                text="Fixture invoice text",
+                                method=ExtractionMethod.PDF_TEXT,
+                            ),
+                        ),
+                    ),
+                    PageExtraction(
+                        page_number=2,
+                        text="",
+                        method=ExtractionMethod.PDF_TEXT,
+                        engine="test-engine",
+                        engine_version="1",
+                        evidence=(),
+                    ),
+                )
+            )
+        ),
+        invoice_extractor=_extractor(),
+    )
+    login(client, "partial-submitter")
+    uploaded = _upload(client)
+    assert uploaded["status"] == "needs_review"
+    assert uploaded["validation"]["reason_code"] == "partial_page_evidence"
+    login(client, "partial-reviewer")
+    case = client.get("/review-cases").json()[0]
+    assigned = client.post(
+        f"/review-cases/{case['id']}/assign",
+        headers=csrf_headers(client),
+    )
+    assert assigned.status_code == 200
+    assert assigned.json()["status"] == "in_review"
+
+    correction = client.post(
+        f"/processing-runs/{uploaded['processing_run_id']}/corrections/batch",
+        json={
+            "expected_run_id": uploaded["processing_run_id"],
+            "corrections": [
+                {"field": "issuer_name", "value": "Acme Sociedad Anonima", "source": "human"}
+            ],
+        },
+        headers=csrf_headers(client),
+    )
+
+    assert correction.status_code == 201
+    assert correction.json()["status"] == "completed"
+    assert correction.json()["validation"]["outcome"] == "completed"
+    case = client.get("/review-cases").json()[0]
+    assert case["status"] == "resolved"
+    assert case["resolution_code"] == "validation_completed"
+    assert case["current_run_id"] == correction.json()["processing_run_id"]
     client.close()
 
 

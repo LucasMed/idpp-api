@@ -334,9 +334,31 @@ def test_apply_human_correction_updates_state_and_source() -> None:
 
 
 @pytest.mark.parametrize("reason_code", [PARTIAL_PAGE_EVIDENCE, NO_INVOICE_CANDIDATES])
-def test_apply_human_correction_preserves_document_level_reason(reason_code: str) -> None:
+def test_apply_human_correction_clears_document_reason_when_validation_completes(
+    reason_code: str,
+) -> None:
     fields = dict(BASE_FIELDS)
     del fields[InvoiceFieldName.ISSUER_TAX_ID]
+    extracted = validate_invoice_result(_result(fields))
+    parent = InvoiceValidation(
+        fields=extracted.fields,
+        taxes=extracted.taxes,
+        issue_reason_code=reason_code,
+    )
+
+    corrected = apply_human_correction(parent, InvoiceFieldName.ISSUER_TAX_ID, "30-99999999-9")
+
+    assert corrected.issue_reason_code is None
+    assert corrected.outcome is ExtractionOutcome.COMPLETED
+
+
+@pytest.mark.parametrize("reason_code", [PARTIAL_PAGE_EVIDENCE, NO_INVOICE_CANDIDATES])
+def test_apply_human_correction_keeps_document_reason_while_required_fields_are_missing(
+    reason_code: str,
+) -> None:
+    fields = dict(BASE_FIELDS)
+    del fields[InvoiceFieldName.ISSUER_TAX_ID]
+    del fields[InvoiceFieldName.ISSUE_DATE]
     extracted = validate_invoice_result(_result(fields))
     parent = InvoiceValidation(
         fields=extracted.fields,

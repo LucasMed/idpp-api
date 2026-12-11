@@ -138,15 +138,22 @@ export default function CaseDetail({ caseId, currentUserId, goBack }: CaseDetail
     setSaving(true)
     setError('')
     try {
-      await apiPost(`/processing-runs/${detail.current_run.processing_run_id}/corrections/batch`, {
-        expected_run_id: detail.current_run.processing_run_id,
-        corrections: changes.map(({ field, next }) => ({
-          field: field.field,
-          value: next,
-          source: 'human',
-        })),
-      })
-      await refreshAfterAction('Corrections saved as a new processing run.')
+      const correction = await apiPost<{ status: string }>(
+        `/processing-runs/${detail.current_run.processing_run_id}/corrections/batch`,
+        {
+          expected_run_id: detail.current_run.processing_run_id,
+          corrections: changes.map(({ field, next }) => ({
+            field: field.field,
+            value: next,
+            source: 'human',
+          })),
+        },
+      )
+      await refreshAfterAction(
+        correction.status === 'completed'
+          ? 'Corrections confirmed. Validation completed and the review case was closed.'
+          : 'Corrections saved as a new run. More review is still required.',
+      )
     } catch (actionError) {
       setError(errorMessage(actionError))
     } finally {
