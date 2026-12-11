@@ -104,9 +104,15 @@ APP_HTML = """<!doctype html>
         margin-top: var(--space-6);
         padding-top: var(--space-4);
       }
-      .app-main { align-items: center; display: flex; min-width: 0; }
+      .app-main { min-width: 0; }
       .app-shell { margin: 0 auto; max-width: 72rem; padding: var(--space-6) var(--space-5); }
-      .app-header { display: none; margin-bottom: var(--space-5); }
+      .app-header {
+        background: var(--color-surface);
+        border-bottom: 1px solid var(--color-border);
+        display: none;
+        padding: var(--space-4) var(--space-5);
+      }
+      .app-header-inner { align-items: flex-start; display: flex; justify-content: space-between; margin: 0 auto; max-width: 72rem; width: 100%; }
       .app-header h1 { font-size: clamp(1.75rem, 3vw, 2.25rem); letter-spacing: -.025em; margin: 0; }
       .app-header p { color: var(--color-text-muted); margin: var(--space-2) 0 0; }
       .header-context { color: var(--color-text-muted); font-size: .8125rem; padding-top: var(--space-2); text-align: right; }
@@ -136,14 +142,18 @@ APP_HTML = """<!doctype html>
       body.session-loading .login-card { opacity: .35; pointer-events: none; }
       body.authenticated .app-layout { grid-template-columns: 15rem minmax(0, 1fr); }
       body.authenticated .app-sidebar { display: block; }
-      body.authenticated .app-main { align-items: stretch; }
-      body.authenticated .app-header { align-items: flex-start; display: flex; justify-content: space-between; }
+      body.authenticated .app-header { display: block; }
       .message {
         border-radius: var(--radius-sm);
+        border-left: 3px solid transparent;
         min-height: 1.5rem;
         padding: var(--space-2) var(--space-3);
       }
       .message:empty { padding: 0; }
+      .message[data-tone="info"] { background: var(--color-primary-soft); border-left-color: var(--color-primary); color: var(--color-primary); }
+      .message[data-tone="loading"] { background: var(--color-surface-muted); border-left-color: var(--color-border-strong); color: var(--color-text-muted); }
+      .message[data-tone="success"] { background: var(--color-success-soft); border-left-color: var(--color-success); color: var(--color-success); }
+      .message[data-tone="error"] { background: var(--color-warning-soft); border-left-color: var(--color-warning); color: var(--color-warning); }
       form, section {
         background: var(--color-surface);
         border: 1px solid var(--color-border);
@@ -294,8 +304,8 @@ APP_HTML = """<!doctype html>
         <p class="sidebar-note">Document processing workflow for extraction and human review.</p>
       </aside>
       <div class="app-main">
-        <main class="app-shell">
-          <header class="app-header">
+        <header class="app-header">
+          <div class="app-header-inner">
             <div>
               <h1>Invoice review</h1>
               <p>Process documents and review extracted invoice data.</p>
@@ -307,7 +317,9 @@ APP_HTML = """<!doctype html>
               </div>
               <button id="logout-button" class="logout-button" type="button">Sign out</button>
             </div>
-          </header>
+          </div>
+        </header>
+        <main class="app-shell">
           <p id="message" class="message" role="status"></p>
     <form id="login-form" class="login-card" aria-labelledby="login-title">
       <div class="login-brand">
@@ -340,7 +352,12 @@ APP_HTML = """<!doctype html>
     </div>
     <script>
       let csrfToken = null;
-      const message = (text) => { document.querySelector("#message").textContent = text; };
+      const message = (text, tone = "info") => {
+        const status = document.querySelector("#message");
+        status.textContent = text;
+        if (text) status.dataset.tone = tone;
+        else delete status.dataset.tone;
+      };
       let currentUser = null;
       const api = async (url, options = {}) => {
         const response = await fetch(url, options);
@@ -348,7 +365,7 @@ APP_HTML = """<!doctype html>
         if (!response.ok) {
           const error = new Error(body.detail || `Request failed (${response.status})`);
           error.status = response.status;
-          if (response.status === 401 && currentUser) showLoginView("Your session expired. Please sign in again.");
+          if (response.status === 401 && currentUser) showLoginView("Your session expired. Please sign in again.", "error");
           throw error;
         }
         return body;
@@ -391,14 +408,14 @@ APP_HTML = """<!doctype html>
         document.querySelector("#login-form").hidden = true;
         document.querySelector("#workspace").hidden = false;
       };
-      const showLoginView = (statusMessage = "") => {
+      const showLoginView = (statusMessage = "", statusTone = "info") => {
         currentUser = null;
         csrfToken = null;
         document.body.classList.remove("authenticated", "session-loading");
         document.querySelector("#session-loading").hidden = true;
         document.querySelector("#login-form").hidden = false;
         document.querySelector("#workspace").hidden = true;
-        if (statusMessage) message(statusMessage);
+        if (statusMessage) message(statusMessage, statusTone);
       };
       const loadSession = async () => {
         document.body.classList.add("session-loading");
@@ -409,7 +426,7 @@ APP_HTML = """<!doctype html>
           showAuthenticatedView(user);
         } catch (error) {
           if (error.status === 401) showLoginView();
-          else showLoginView("Unable to load your session. Please try again.");
+          else showLoginView("Unable to load your session. Please try again.", "error");
         }
       };
       let pendingCorrections = [];
@@ -452,7 +469,7 @@ APP_HTML = """<!doctype html>
               .map((input) => ({field: input.dataset.field, value: input.value.trim()}));
             if (!pendingCorrections.length) throw new Error("Enter at least one correction.");
             showCorrectionPreview();
-          } catch (error) { message(error.message); }
+          } catch (error) { message(error.message, "error"); }
         });
       };
       const showCorrectionPreview = () => {
@@ -484,7 +501,7 @@ APP_HTML = """<!doctype html>
       const confirmCorrections = async () => {
         const confirmButton = document.querySelector("#confirm-corrections");
         setButtonBusy(confirmButton, true, "Saving corrections…");
-        message("Saving corrections…");
+        message("Saving corrections…", "loading");
         try {
           const result = await api(`/processing-runs/${encodeURIComponent(currentRun.processing_run_id)}/corrections/batch`, {
             method: "POST",
@@ -494,8 +511,8 @@ APP_HTML = """<!doctype html>
           pendingCorrections = [];
           await refreshCsrf();
           renderRun(result);
-          message("Corrections confirmed.");
-        } catch (error) { message(error.message); }
+          message("Corrections confirmed.", "success");
+        } catch (error) { message(error.message, "error"); }
         finally { setButtonBusy(confirmButton, false); }
       };
       const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (char) =>
@@ -505,7 +522,7 @@ APP_HTML = """<!doctype html>
         event.preventDefault();
         const submitButton = event.target.querySelector('button[type="submit"]');
         setButtonBusy(submitButton, true, "Signing in…");
-        message("Signing in…");
+        message("Signing in…", "loading");
         try {
           const loginForm = new FormData(event.target);
           const loginCsrf = await api("/auth/login-csrf");
@@ -515,44 +532,44 @@ APP_HTML = """<!doctype html>
           });
           await refreshCsrf();
           showAuthenticatedView(await api("/auth/me"));
-          message("Signed in.");
-        } catch (error) { message(error.message); }
+          message("Signed in.", "success");
+        } catch (error) { message(error.message, "error"); }
         finally { setButtonBusy(submitButton, false); }
       });
       document.querySelector("#logout-button").addEventListener("click", async (event) => {
         setButtonBusy(event.target, true, "Signing out…");
-        message("Signing out…");
+        message("Signing out…", "loading");
         try {
           await api("/auth/logout", {
             method: "POST",
             headers: {"X-CSRF-Token": csrfToken}
           });
-          showLoginView("You have been signed out.");
-        } catch (error) { message(error.message); }
+          showLoginView("You have been signed out.", "success");
+        } catch (error) { message(error.message, "error"); }
         finally { setButtonBusy(event.target, false); }
       });
       document.querySelector("#upload-form").addEventListener("submit", async (event) => {
         event.preventDefault();
         const submitButton = event.target.querySelector('button[type="submit"]');
         setButtonBusy(submitButton, true, "Processing document…");
-        message("Processing document…");
+        message("Processing document…", "loading");
         try {
           const result = await api("/documents", {
             method: "POST", headers: {"X-CSRF-Token": csrfToken}, body: new FormData(event.target)
           });
           document.querySelector("#status-form input").value = result.processing_run_id;
           renderRun(await api(`/processing-runs/${encodeURIComponent(result.processing_run_id)}`));
-          message("Invoice processed.");
-        } catch (error) { message(error.message); }
+          message("Invoice processed.", "success");
+        } catch (error) { message(error.message, "error"); }
         finally { setButtonBusy(submitButton, false); }
       });
       document.querySelector("#status-form").addEventListener("submit", async (event) => {
         event.preventDefault();
         const submitButton = event.target.querySelector('button[type="submit"]');
         setButtonBusy(submitButton, true, "Loading run…");
-        message("Loading processing run…");
-        try { await loadRun(event.target.run_id.value); message("Status loaded."); }
-        catch (error) { message(error.message); }
+        message("Loading processing run…", "loading");
+        try { await loadRun(event.target.run_id.value); message("Status loaded.", "success"); }
+        catch (error) { message(error.message, "error"); }
         finally { setButtonBusy(submitButton, false); }
       });
       loadSession();
