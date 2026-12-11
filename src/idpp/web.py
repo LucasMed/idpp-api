@@ -88,6 +88,12 @@ APP_HTML = """<!doctype html>
         gap: var(--space-2);
         padding: var(--space-3);
       }
+      .sidebar-nav { display: grid; gap: var(--space-1); }
+      .sidebar-item[hidden] { display: none; }
+      .sidebar-item:focus-visible {
+        box-shadow: var(--focus-ring);
+        outline: none;
+      }
       .sidebar-item.active { background: rgb(255 255 255 / 12%); color: #fff; font-weight: 700; }
       .sidebar-item-marker { background: #79b4df; border-radius: 999px; height: .45rem; width: .45rem; }
       .sidebar-note {
@@ -105,11 +111,29 @@ APP_HTML = """<!doctype html>
       .app-header p { color: var(--color-text-muted); margin: var(--space-2) 0 0; }
       .header-context { color: var(--color-text-muted); font-size: .8125rem; padding-top: var(--space-2); text-align: right; }
       .header-context strong { color: var(--color-text); display: block; font-size: .875rem; }
+      .header-user { align-items: center; display: flex; gap: var(--space-3); }
+      .user-identity { text-align: right; }
+      .user-name { color: var(--color-text); display: block; font-size: .875rem; font-weight: 700; }
+      .user-role { color: var(--color-text-muted); display: block; font-size: .75rem; }
+      .logout-button {
+        background: transparent;
+        border-color: var(--color-border-strong);
+        color: var(--color-text);
+        padding: var(--space-2) var(--space-3);
+      }
+      .logout-button:hover { background: var(--color-surface-muted); border-color: var(--color-primary); color: var(--color-primary); }
       .login-card { margin: 0 auto; max-width: 28rem; }
       .login-brand { align-items: center; display: flex; gap: var(--space-3); margin-bottom: var(--space-5); }
       .login-brand .brand-mark { flex: 0 0 auto; }
       .login-brand strong { color: var(--color-text); font-size: 1.25rem; }
       .login-kicker { color: var(--color-text-muted); font-size: .875rem; margin: 0; }
+      .session-loading {
+        color: var(--color-text-muted);
+        margin: 0 auto var(--space-4);
+        max-width: 28rem;
+        text-align: center;
+      }
+      body.session-loading .login-card { opacity: .35; pointer-events: none; }
       body.authenticated .app-layout { grid-template-columns: 15rem minmax(0, 1fr); }
       body.authenticated .app-sidebar { display: block; }
       body.authenticated .app-main { align-items: stretch; }
@@ -261,7 +285,12 @@ APP_HTML = """<!doctype html>
       <aside class="app-sidebar" aria-label="Backoffice navigation">
         <div class="brand"><span class="brand-mark">ID</span><span class="brand-name">IDPP</span></div>
         <p class="sidebar-label">Backoffice</p>
-        <div class="sidebar-item active"><span class="sidebar-item-marker"></span>Invoice review</div>
+        <nav class="sidebar-nav" aria-label="Sections">
+          <a class="sidebar-item active" data-roles="reviewer,admin" href="#workspace" aria-current="page"><span class="sidebar-item-marker"></span>Review queue</a>
+          <a class="sidebar-item" data-roles="reviewer,admin" href="#workspace"><span class="sidebar-item-marker"></span>Documents</a>
+          <a class="sidebar-item" data-roles="submitter,reviewer,admin" href="#workspace"><span class="sidebar-item-marker"></span>Upload</a>
+          <a class="sidebar-item" data-roles="admin" href="#workspace"><span class="sidebar-item-marker"></span>Users</a>
+        </nav>
         <p class="sidebar-note">Document processing workflow for extraction and human review.</p>
       </aside>
       <div class="app-main">
@@ -271,7 +300,13 @@ APP_HTML = """<!doctype html>
               <h1>Invoice review</h1>
               <p>Process documents and review extracted invoice data.</p>
             </div>
-            <div class="header-context"><strong>Backoffice</strong>Review workflow</div>
+            <div class="header-user">
+              <div class="user-identity">
+                <span id="current-user-name" class="user-name"></span>
+                <span id="current-user-role" class="user-role"></span>
+              </div>
+              <button id="logout-button" class="logout-button" type="button">Sign out</button>
+            </div>
           </header>
           <p id="message" class="message" role="status"></p>
     <form id="login-form" class="login-card" aria-labelledby="login-title">
@@ -284,6 +319,7 @@ APP_HTML = """<!doctype html>
       <label>Password <input name="password" type="password" required autocomplete="current-password"></label>
       <button type="submit">Sign in</button>
     </form>
+    <p id="session-loading" class="session-loading" role="status" hidden>Checking your session…</p>
     <section id="workspace" aria-labelledby="workspace-title" hidden>
       <h2 id="workspace-title">Process invoice</h2>
       <p>Upload an invoice or load an existing processing run to review its extracted fields.</p>
@@ -305,15 +341,21 @@ APP_HTML = """<!doctype html>
     <script>
       let csrfToken = null;
       const message = (text) => { document.querySelector("#message").textContent = text; };
+      let currentUser = null;
       const api = async (url, options = {}) => {
         const response = await fetch(url, options);
         const body = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(body.detail || `Request failed (${response.status})`);
+        if (!response.ok) {
+          const error = new Error(body.detail || `Request failed (${response.status})`);
+          error.status = response.status;
+          if (response.status === 401 && currentUser) showLoginView("Your session expired. Please sign in again.");
+          throw error;
+        }
         return body;
       };
       const formatStateLabel = (value) => String(value)
         .replaceAll("_", " ")
-        .replace(/\b\w/g, (character) => character.toUpperCase());
+        .replace(/\\b\\w/g, (character) => character.toUpperCase());
       const setButtonBusy = (button, busy, busyLabel) => {
         if (!button) return;
         if (busy) {
@@ -330,6 +372,45 @@ APP_HTML = """<!doctype html>
       };
       const refreshCsrf = async () => {
         csrfToken = (await api("/auth/csrf")).csrf_token;
+      };
+      const formatRoleLabel = (role) => formatStateLabel(role);
+      const applyRoleVisibility = (role) => {
+        document.querySelectorAll("[data-roles]").forEach((item) => {
+          const roles = item.dataset.roles.split(",");
+          item.hidden = !roles.includes(role);
+        });
+      };
+      const showAuthenticatedView = (user) => {
+        currentUser = user;
+        document.querySelector("#current-user-name").textContent = user.username;
+        document.querySelector("#current-user-role").textContent = formatRoleLabel(user.role);
+        applyRoleVisibility(user.role);
+        document.body.classList.add("authenticated");
+        document.body.classList.remove("session-loading");
+        document.querySelector("#session-loading").hidden = true;
+        document.querySelector("#login-form").hidden = true;
+        document.querySelector("#workspace").hidden = false;
+      };
+      const showLoginView = (statusMessage = "") => {
+        currentUser = null;
+        csrfToken = null;
+        document.body.classList.remove("authenticated", "session-loading");
+        document.querySelector("#session-loading").hidden = true;
+        document.querySelector("#login-form").hidden = false;
+        document.querySelector("#workspace").hidden = true;
+        if (statusMessage) message(statusMessage);
+      };
+      const loadSession = async () => {
+        document.body.classList.add("session-loading");
+        document.querySelector("#session-loading").hidden = false;
+        try {
+          const user = await api("/auth/me");
+          await refreshCsrf();
+          showAuthenticatedView(user);
+        } catch (error) {
+          if (error.status === 401) showLoginView();
+          else showLoginView("Unable to load your session. Please try again.");
+        }
       };
       let pendingCorrections = [];
       let currentRun = null;
@@ -433,12 +514,22 @@ APP_HTML = """<!doctype html>
             body: JSON.stringify({username: loginForm.get("username"), password: loginForm.get("password")})
           });
           await refreshCsrf();
-          document.body.classList.add("authenticated");
-          event.target.hidden = true;
-          document.querySelector("#workspace").hidden = false;
+          showAuthenticatedView(await api("/auth/me"));
           message("Signed in.");
         } catch (error) { message(error.message); }
         finally { setButtonBusy(submitButton, false); }
+      });
+      document.querySelector("#logout-button").addEventListener("click", async (event) => {
+        setButtonBusy(event.target, true, "Signing out…");
+        message("Signing out…");
+        try {
+          await api("/auth/logout", {
+            method: "POST",
+            headers: {"X-CSRF-Token": csrfToken}
+          });
+          showLoginView("You have been signed out.");
+        } catch (error) { message(error.message); }
+        finally { setButtonBusy(event.target, false); }
       });
       document.querySelector("#upload-form").addEventListener("submit", async (event) => {
         event.preventDefault();
@@ -464,6 +555,7 @@ APP_HTML = """<!doctype html>
         catch (error) { message(error.message); }
         finally { setButtonBusy(submitButton, false); }
       });
+      loadSession();
     </script>
   </body>
 </html>
