@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from alembic import command
@@ -37,7 +38,7 @@ def engine() -> Iterator[Engine]:
         "IDPP_CSRF_SECRET",
         "test-only-csrf-secret-with-sufficient-length",
     )
-    command.upgrade(Config("alembic.ini"), "head")
+    command.upgrade(Config(Path(__file__).resolve().parents[1] / "alembic.ini"), "head")
     test_engine = create_engine(database_url)
     yield test_engine
     test_engine.dispose()

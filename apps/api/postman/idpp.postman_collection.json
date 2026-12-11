@@ -1170,7 +1170,7 @@
         },
         {
             "key": "review_upload_file",
-            "value": "tests/fixtures/documents/synthetic-review-invoice.pdf",
+            "value": "apps/api/tests/fixtures/documents/synthetic-review-invoice.pdf",
             "type": "string"
         },
         {
