@@ -10,7 +10,7 @@ isolated from the development Compose project and removed when pytest exits.
 
 Examples:
   scripts/test-postgres.sh
-  scripts/test-postgres.sh tests/test_auth_rbac_edges.py -k csrf
+  scripts/test-postgres.sh apps/api/tests/test_auth_rbac_edges.py -k csrf
 
 Requirements:
   - A local Docker Engine and Docker Compose plugin
@@ -89,4 +89,5 @@ host_port="${port_binding##*:}"
 
 test_database_url="postgresql+psycopg://idpp_test:idpp-test-only@127.0.0.1:${host_port}/idpp_test"
 printf 'Running pytest with a temporary PostgreSQL database on 127.0.0.1:%s.\n' "$host_port"
-TEST_DATABASE_URL="$test_database_url" "$python" -m pytest "$@"
+TEST_DATABASE_URL="$test_database_url" "$python" -m pytest \
+  -c "$repo_root/apps/api/pyproject.toml" "$@"

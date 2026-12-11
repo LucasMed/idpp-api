@@ -72,10 +72,11 @@ def build_pdf() -> bytes:
 
 
 def main() -> int:
+    api_root = Path(__file__).resolve().parents[1]
     target = Path(
         sys.argv[1]
         if len(sys.argv) > 1
-        else "tests/fixtures/documents/synthetic-review-invoice.pdf"
+        else api_root / "tests/fixtures/documents/synthetic-review-invoice.pdf"
     )
     target.write_bytes(build_pdf())
     print(f"wrote {target}")

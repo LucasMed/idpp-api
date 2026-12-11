@@ -23,10 +23,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--base-url", required=True)
     parser.add_argument("--username", required=True)
     parser.add_argument("--password", required=True)
+    api_root = Path(__file__).resolve().parents[1]
     parser.add_argument(
         "--dataset",
         type=Path,
-        default=Path("evaluation/invoice_dataset.json"),
+        default=api_root / "evaluation/invoice_dataset.json",
     )
     return parser.parse_args()
 

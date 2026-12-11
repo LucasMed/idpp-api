@@ -1,282 +1,32 @@
-# IDPP API
+# IDPP
 
-IDPP is an internal accounts-payable platform for receiving invoice documents, managing user access, and building an auditable processing workflow.
+IDPP is a monorepo for invoice document processing. Applications live under
+`apps/`; the API is the first application migrated into the workspace.
 
-> **Current status:** The first vertical delivers local accounts, role-based access, private document intake, per-run page-text extraction with OCR evidence, an Ollama-backed structured-extraction path, and a minimal browser review workflow. Extractions are validated deterministically per field, persisted as versioned field/validation rows, and exposed through review, correction, and hash-verification endpoints. The backoffice domain adds submitter/reviewer/admin roles with read access to intake attempts, processing issues, and review cases. The bounded local evaluation completes all three included cases with schema-valid results; it is not a production-accuracy claim.
+| Application | Path | Status |
+|---|---|---|
+| API | [`apps/api/`](apps/api/) | Implemented |
+| Backoffice | `apps/backoffice/` | Planned |
+| Client portal | `apps/client-portal/` | Planned |
+| Mobile | `apps/mobile/` | Planned |
 
-## What is implemented
+The API's features, setup instructions, and test commands are documented in
+[`apps/api/README.md`](apps/api/README.md). Workspace-level Docker Compose files,
+`.env.example`, and the PostgreSQL test runner remain at the repository root.
 
-- Local administrator, reviewer, and submitter accounts with Argon2id password hashing.
-- Revocable, server-side sessions using secure cookies and CSRF protection.
-- Administrator-only user management, including protection against disabling or demoting the last active administrator.
-- PDF, JPEG, and PNG invoice intake with a configurable size limit, content-signature checks, SHA-256 metadata, and private local filesystem storage.
-- Native PDF text extraction and Tesseract 5.5.5 OCR for scanned PDF pages and images.
-- Pydantic-validated invoice-header and totals proposals through local Ollama using `qwen3.5:4b`.
-- PostgreSQL records for users, sessions, audit events, documents, processing runs, extracted pages, and evidence fragments.
-- Alembic schema migrations and Docker Compose development/test database configurations.
-- Minimal browser workflow for login, invoice upload, processing status, correction preview, and confirmation.
-- Backoffice read endpoints for intake attempts, processing issues, and the reviewer case queue.
-- Deterministic recovery of unambiguous fields and taxes from explicitly labeled extracted text, without overriding provider proposals.
+## Local setup
 
-An upload creates a document and processing run, extracts and persists page text/evidence, then asks the configured local Ollama model for structured header and total candidates. Complete evidence with at least one candidate produces a `completed` run; partial page evidence can produce candidates from available pages but ends in `needs_review`. No usable evidence, an empty model response, or an unavailable/invalid provider response also ends in `needs_review`. Each returned candidate cites evidence references resolved to persisted page text or evidence fragments. Candidates are then validated deterministically per field and amount, persisted with an `accepted`, `needs_review`, or `not_found` state, and linked to a canonical validation snapshot. Human corrections create a new versioned processing run that preserves the original extraction. The API does not yet provide document listing/download endpoints.
-
-## Technology
-
-- Python 3.12
-- FastAPI and Pydantic
-- SQLAlchemy and PostgreSQL 17
-- pypdf and pypdfium2 for PDF processing
-- Tesseract OCR 5.5.5 for scanned content
-- Ollama for local structured invoice extraction
-- Alembic
-- Argon2id (`argon2-cffi`)
-- Docker Compose for local PostgreSQL services
-
-## Quick start
-
-### Prerequisites
-
-- Python 3.12
-- Docker with the Compose plugin
-- Tesseract CLI 5.5.5 with the `spa` and `eng` language data installed and available on `PATH`
-- Ollama running locally with the `qwen3.5:4b` model available
-
-### 1. Configure the environment
-
-Create a local environment file from the example:
+Run commands from the repository root unless a step says otherwise:
 
 ```sh
 cp .env.example .env
-```
-
-Edit `.env` before starting the database:
-
-- Set `IDPP_DB_PASSWORD`.
-- Set the same password in the credentials portion of `IDPP_DATABASE_URL`.
-- Set `IDPP_CSRF_SECRET` to a secret of at least 32 characters.
-
-`.env` is ignored by Git. Do not commit real credentials or secrets.
-
-### 2. Install the project
-
-```sh
 python3.12 -m venv .venv
-.venv/bin/python -m pip install -e '.[dev]'
-```
-
-### 3. Start PostgreSQL and apply migrations
-
-The development database listens on `127.0.0.1:55432` by default and stores data in a persistent Docker volume.
-
-```sh
+(cd apps/api && ../../.venv/bin/python -m pip install -e '.[dev]')
 docker compose up -d --wait db
-.venv/bin/alembic upgrade head
-```
-
-### 4. Create the first administrator and run the API
-
-The bootstrap command prompts for a username and password. It only creates an administrator when one is not already active.
-
-```sh
+.venv/bin/alembic -c apps/api/alembic.ini upgrade head
 .venv/bin/python -m idpp.bootstrap_admin
 .venv/bin/uvicorn idpp.app:create_app --factory --reload
 ```
 
-The API's health endpoint is `GET /healthz`.
-
-## Configuration
-
-Application settings use the `IDPP_` environment-variable prefix and are loaded from `.env`.
-
-| Variable | Required | Default | Purpose |
-|---|---:|---|---|
-| `IDPP_DATABASE_URL` | Yes | — | SQLAlchemy PostgreSQL connection URL. |
-| `IDPP_CSRF_SECRET` | Yes | — | Secret used to sign CSRF tokens; at least 32 characters. |
-| `IDPP_STORAGE_ROOT` | No | `data/private-documents` | Root directory for private uploaded files. |
-| `IDPP_MAX_UPLOAD_BYTES` | No | `26214400` (25 MiB) | Maximum size of one uploaded document. Must be positive. |
-| `IDPP_SESSION_TTL_SECONDS` | No | `28800` | Session lifetime in seconds; accepted range is 300–86400. |
-| `IDPP_COOKIE_SAMESITE` | No | `lax` | Session-cookie policy: `lax` or `strict`. |
-| `IDPP_SESSION_COOKIE_NAME` | No | `idpp_session` | Name of the authenticated session cookie. |
-| `IDPP_LOGIN_NONCE_COOKIE_NAME` | No | `idpp_login_nonce` | Name of the pre-login CSRF nonce cookie. |
-| `IDPP_INVOICE_PROVIDER` | No | `ollama` | Invoice extraction provider selection. Only `ollama` is supported today; an unknown value fails at startup. |
-| `IDPP_OLLAMA_BASE_URL` | No | `http://localhost:11434` | Local Ollama HTTP endpoint; only loopback hosts are accepted, and redirects are rejected. |
-| `IDPP_OLLAMA_MODEL` | No | `qwen3.5:4b` | Ollama model used to propose structured invoice fields. |
-| `IDPP_OLLAMA_TIMEOUT_SECONDS` | No | `120` | Maximum wait for one structured extraction request; accepted range is 1–600 seconds. |
-| `IDPP_DB_PASSWORD` | Compose | — | Password required by the development PostgreSQL service. |
-| `IDPP_DB_PORT` | Compose | `55432` | Host port for the development database. |
-| `IDPP_TEST_DB_PORT` | Test Compose | `55433` | Host port for the disposable test database. |
-| `TEST_DATABASE_URL` | Tests | — | Connection URL for the disposable PostgreSQL test database. |
-
-See `.env.example` for the local-development variables. The test database has a separate Compose file and does not use the development database's persistent volume.
-
-## API
-
-| Method | Path | Access | Purpose |
-|---|---|---|---|
-| `GET` | `/healthz` | Public | Health check. |
-| `GET` | `/auth/login-csrf` | Public | Issues the pre-login CSRF token and nonce cookie. |
-| `POST` | `/auth/login` | Public + pre-login CSRF | Authenticates a user and creates a session. |
-| `GET` | `/auth/csrf` | Authenticated | Returns the CSRF token for the current session. |
-| `GET` | `/auth/me` | Authenticated | Returns the current user's public account details. |
-| `POST` | `/auth/logout` | Authenticated + CSRF | Revokes the current session. |
-| `POST` | `/documents` | Authenticated + CSRF | Uploads a document, persists page text/evidence, validates structured invoice candidates, and returns field states with canonical hashes. Optional `channel` query parameter; the response includes `intake_attempt_id`. |
-| `POST` | `/processing-runs/{id}/corrections` | Authenticated + CSRF | Records a reviewer correction as a new versioned processing run. The correction is always applied on the latest run of the document, so successive corrections accumulate. Optional `source` is `human` (default) or `derived_accepted`; optional `expected_run_id` returns `409` when the document changed since it was loaded. |
-| `POST` | `/processing-runs/{id}/corrections/batch` | Authenticated + CSRF | Previews are confirmed by the browser through one request that records multiple field corrections in one linked versioned run. Same latest-run and `expected_run_id` behavior. |
-| `GET` | `/processing-runs/{id}` | Authenticated | Returns the current processing status, validation fields, correction version, and canonical hashes. |
-| `GET` | `/processing-runs/{id}/verification` | Authenticated | Recomputes extraction, validation, and manifest digests and reports whether each snapshot matches. |
-| `GET` | `/admin/users` | Administrator | Lists user accounts. |
-| `POST` | `/admin/users` | Administrator | Creates a user account. |
-| `PATCH` | `/admin/users/{id}` | Administrator | Updates a user's account, role, or active status. |
-| `GET` | `/intake-attempts` | Authenticated | Lists upload attempts. Submitters see only their own; reviewers and administrators see all. Optional `status` filter and `limit`. |
-| `GET` | `/intake-attempts/{id}` | Authenticated | Returns one upload attempt, including the failed stage, error code, safe display message, and retryability. |
-| `GET` | `/processing-runs/{id}/issues` | Reviewer or administrator | Lists the problems detected for a processing run. |
-| `GET` | `/review-cases` | Reviewer or administrator | Lists review cases. Optional `status` and `assigned_to_me` filters. |
-| `GET` | `/review-cases/{id}` | Reviewer or administrator | Returns one review case with document/submitter context, `current_run` (including validation), run history, corrections, and current-run issues. |
-| `POST` | `/review-cases/{id}/assign` | Reviewer or administrator + CSRF | Assigns the case to the current reviewer and moves `open` cases to `in_review`. Closed cases return `409`. |
-| `POST` | `/review-cases/{id}/cancel` | Reviewer or administrator + CSRF | Cancels an open/in-review case. Closed cases return `409`. |
-| `GET` | `/documents` | Reviewer or administrator | Lists processed documents with the submitting user, run summary, and every correction, including whether the corrected value differs from the value the pipeline detected. Supports `limit` and `offset`. |
-
-All state-changing authenticated operations derive the actor from the validated server-side session. The client cannot choose the audit actor.
-
-A ready-to-run Postman collection is included in `postman/` (with the workspace metadata in `.postman/`). It stores session/CSRF values in collection variables and covers the auth, upload, correction, verification, and backoffice read flows.
-
-## Authentication and authorization
-
-- Passwords are hashed with Argon2id; raw passwords are not stored.
-- Session tokens are random, stored in the database as hashes, expire according to `IDPP_SESSION_TTL_SECONDS`, and can be revoked.
-- Session cookies are `Secure` and `HttpOnly`; the session cookie's `SameSite` policy is configurable.
-- Mutating authenticated requests require a valid `X-CSRF-Token`.
-- Accounts carry one role: `submitter`, `reviewer`, or `admin`.
-- Submitters upload documents and can read only their own intake attempts.
-- Reviewers and administrators read processing issues and review cases.
-- Administrators manage accounts. Reviewers and submitters cannot manage users or roles.
-- Disabling an account revokes its active sessions. The last active administrator cannot be disabled or demoted.
-- Audit events distinguish authenticated human actors from system actions such as initial administrator bootstrap.
-
-## Backoffice domain
-
-- `intake_attempts` records every submission attempt, including failed ones, with channel (`web`, `mobile`, `api`), status, failed stage, error code, a display-safe message, and retryability.
-- `processing_issues` records problems per processing run with stage, severity, code, and a display-safe message. No issue field stores complete invoice text.
-- `review_cases` holds one reviewer queue entry per document with `document_id`, `current_run_id`, status, priority, assigned reviewer, resolution code, and timestamps. The case follows the latest run: it resolves with `validation_completed` when the current run completes and reopens when a later correction needs review again.
-- `GET /documents` lists processed documents for reviewers and administrators. Each entry reports the submitting user, the latest run, and every correction with its `detected_value`, `corrected_value`, `value_changed` flag, reviewer, and timestamp. A field the pipeline never detected reports `detected_value: null`.
-- `POST /documents` accepts an optional `channel` query parameter (`web` by default) and returns `intake_attempt_id`. The attempt is opened in its own transaction before ingestion, so a failed upload stays visible to the submitter with its failed stage, error code, safe message, and retryability.
-- A run that ends in `needs_review` opens a review case and records processing issues for the extraction reason code and the validation reason code.
-
-## Document intake and storage
-
-- Accepted extensions are `.pdf`, `.jpg`, `.jpeg`, and `.png`.
-- The detected file signature must match the extension; the client-declared MIME type is not trusted.
-- Uploads are bounded by `IDPP_MAX_UPLOAD_BYTES` and oversized requests return HTTP `413`.
-- Files receive server-generated UUID-based storage keys; uploaded filenames are metadata, not storage paths.
-- Files are stored outside public application assets under `IDPP_STORAGE_ROOT`. Directories are created with owner-only permissions, and storage symlinks are rejected.
-- The original-byte SHA-256 digest, detected MIME type, size, filename, uploader, and storage reference are recorded.
-- Native-text PDF pages use pypdf directly; pages without useful native text and image uploads use Tesseract 5.5.5.
-- Extracted page text and evidence fragments are stored per processing run in PostgreSQL. OCR word evidence includes normalized page coordinates and confidence; native PDF evidence does not invent coordinates.
-- Each run's canonical extraction snapshot includes its pages and evidence. `processing_runs.extraction_sha256` detects later changes to the persisted snapshot.
-- Structured extraction reads the persisted run evidence and never reopens the original or invokes PDF/OCR libraries again. The model can return only field values and evidence-reference IDs; page numbers, source text, and coordinates in the API response are resolved from stored evidence.
-- The Ollama adapter disables proxy auto-detection and rejects all HTTP redirects so invoice evidence stays on the configured loopback endpoint.
-- A mixed document with any page lacking usable text remains `needs_review`, even when candidates can be extracted from other pages. No usable evidence, an empty model response, or provider failure is a terminal review outcome, not a lingering `processing` run.
-- Candidate fields are validated deterministically before acceptance. Each field carries an `accepted`, `needs_review`, or `not_found` state; monetary values are parsed in Argentine or US notation into decimal strings, and `subtotal + tax_total == total` plus the tax breakdown sum must be coherent. The validation payload also exposes `required_fields`, `missing_fields` (absent required data a reviewer must complete), and `needs_review_fields` (values obtained but rejected with a reason code), and every field row carries a `required` flag. A missing monetary field includes an advisory `suggestion` derived deterministically from an accepted tax breakdown (`tax_breakdown_taxable_base_sum`, `tax_breakdown_amount_sum`, `subtotal_plus_tax_total`), carrying its `basis`, `based_on`, and inherited `evidence_refs`; suggestions never change the run outcome and are persisted only when a reviewer confirms them.
-- Validated fields, tax breakdowns, and validation results are persisted per processing run with their evidence references. A human correction creates a linked `human_correction` run with its own validation snapshot; the original run and its fields remain unchanged. Corrections accept an optional `source`: `human` (default) for a typed value, `derived_accepted` when the reviewer confirms a derived suggestion; the recorded source is carried on the corrected field and the audit event.
-- Each validation snapshot and run manifest has a versioned SHA-256 digest. `GET /processing-runs/{id}/verification` recomputes them to detect later changes; this is tamper detection, not immutability or protection from privileged database access.
-- Direct image uploads are decoded with an explicit 40M-pixel ceiling, in addition to Pillow's decompression-bomb guard.
-- Extraction records contain source text. The application does not write complete extracted text to logs or error messages, and no automatic retention policy is applied.
-- A failed database write triggers cleanup of the newly stored file.
-
-There is not yet a public endpoint for reading extracted pages. Later extraction stages can load the stored evidence by processing run without reopening the original file.
-
-## Bounded evaluation
-
-The current evaluation uses the dataset in [`evaluation/invoice_dataset.json`](evaluation/invoice_dataset.json) and the evaluator in [`scripts/evaluate_invoice_dataset.py`](scripts/evaluate_invoice_dataset.py).
-
-The latest run is recorded in [`evaluation/reports/t6-native-fallback-2026-12-08.json`](evaluation/reports/t6-native-fallback-2026-12-08.json):
-
-- Native-text PDF: 9/9 expected fields, `completed`.
-- Scanned PDF: 7/7 expected fields, `completed`.
-- Scanned image: 7/7 expected fields, `completed`.
-- Schema-valid cases: 3/3.
-- Average field accuracy: 1.0.
-- Average latency: 9,271.66 ms.
-
-This is a bounded local result over one native-text PDF and two OCR inputs. It does not establish production accuracy or production readiness.
-
-## Database and migrations
-
-The current schema covers:
-
-- `users` and `auth_sessions`
-- `audit_events`
-- `documents`
-- `processing_runs`
-- `extracted_pages`
-- `evidence_fragments`
-- `intake_attempts`
-- `processing_issues`
-- `review_cases`
-
-Schema changes are managed with Alembic. Apply migrations with:
-
-```sh
-.venv/bin/alembic upgrade head
-```
-
-## Tests and checks
-
-The test suite requires PostgreSQL. **Only use a disposable test database:** the test fixtures run migrations and clear all tables in the database named by `TEST_DATABASE_URL`. Never point this variable at a development or production database.
-
-The easiest way to run tests is the wrapper script. It starts the existing isolated PostgreSQL 17 Compose service under a unique project name, allocates a localhost port, sets `TEST_DATABASE_URL` only for pytest, and removes the container and its data when the test process exits:
-
-```sh
-scripts/test-postgres.sh
-```
-
-Pass pytest arguments to run a subset:
-
-```sh
-scripts/test-postgres.sh tests/test_auth_rbac_edges.py -k csrf
-```
-
-The script requires a local Docker context, the `postgres:17-alpine` image already present locally, and dependencies installed in `.venv`. It does not pull images automatically; if needed, fetch the image explicitly with `docker pull postgres:17-alpine`.
-
-For manual runs, start the isolated test database. It binds to localhost and has no persistent volume:
-
-```sh
-docker compose -f compose.test.yaml up -d --wait
-```
-
-If you override `IDPP_TEST_DB_PORT`, use the same port in `TEST_DATABASE_URL` below.
-
-Run the tests:
-
-```sh
-TEST_DATABASE_URL=postgresql+psycopg://idpp_test:idpp-test-only@127.0.0.1:55433/idpp_test \
-  .venv/bin/python -m pytest
-```
-
-Remove the test database container and discard its data:
-
-```sh
-docker compose -f compose.test.yaml down --volumes
-```
-
-Static checks:
-
-```sh
-.venv/bin/ruff check .
-.venv/bin/ruff format --check .
-```
-
-## Scope and roadmap
-
-The current MVP targets one internal accounts-payable team. Multi-organization support, OIDC/SSO, cloud object storage, and immutable storage are not included.
-
-Future work includes expanding the evaluation dataset and establishing production-readiness criteria. The current bounded evaluation does not establish production accuracy.
-
-Planned next backoffice features:
-
-- Admin configuration beyond user management (no configuration endpoints yet).
-- Manual reviewer endpoint/action to resolve or reopen a review case. Cases currently resolve or reopen automatically from validation/correction outcomes; cancellation is already available.
-
-## License
-
-See [LICENSE](LICENSE) for license terms.
+See the API guide for environment configuration and prerequisites, including
+PostgreSQL, Tesseract, and Ollama.
