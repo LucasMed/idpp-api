@@ -178,7 +178,45 @@ APP_HTML = """<!doctype html>
         padding: .625rem .75rem;
         width: 100%;
       }
-      input:focus, button:focus-visible {
+      select {
+        appearance: none;
+        background-color: var(--color-surface);
+        background-image: linear-gradient(45deg, transparent 50%, var(--color-primary) 50%), linear-gradient(135deg, var(--color-primary) 50%, transparent 50%);
+        background-position: calc(100% - 1rem) 50%, calc(100% - .7rem) 50%;
+        background-repeat: no-repeat;
+        background-size: .35rem .35rem, .35rem .35rem;
+        border: 1px solid var(--color-border-strong);
+        border-radius: var(--radius-sm);
+        color: var(--color-text);
+        padding: .625rem 2.25rem .625rem .75rem;
+        width: 100%;
+      }
+      input[type="checkbox"] {
+        appearance: none;
+        background: var(--color-surface);
+        border: 1px solid var(--color-border-strong);
+        border-radius: .3rem;
+        cursor: pointer;
+        display: inline-grid;
+        margin: 0;
+        min-height: 1.25rem;
+        padding: 0;
+        place-content: center;
+        vertical-align: middle;
+        width: 1.25rem;
+      }
+      input[type="checkbox"]::before {
+        border-bottom: 2px solid #fff;
+        border-left: 2px solid #fff;
+        content: "";
+        height: .35rem;
+        transform: rotate(-45deg) scale(0);
+        transition: transform .1s ease;
+        width: .7rem;
+      }
+      input[type="checkbox"]:checked { background: var(--color-primary); border-color: var(--color-primary); }
+      input[type="checkbox"]:checked::before { transform: rotate(-45deg) scale(1); }
+      input:focus, select:focus-visible, button:focus-visible {
         border-color: var(--color-primary);
         box-shadow: var(--focus-ring);
         outline: none;
