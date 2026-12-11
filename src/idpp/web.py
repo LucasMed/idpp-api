@@ -212,6 +212,18 @@ APP_HTML = """<!doctype html>
         gap: var(--space-4);
         justify-content: space-between;
       }
+      .review-layout { display: grid; gap: var(--space-5); grid-template-columns: minmax(14rem, .34fr) minmax(0, 1fr); }
+      .case-context { align-self: start; background: var(--color-surface-muted); border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: var(--space-4); }
+      .case-context h3 { margin-bottom: var(--space-4); }
+      .case-context-item { border-bottom: 1px solid var(--color-border); padding: var(--space-3) 0; }
+      .case-context-item:first-of-type { padding-top: 0; }
+      .case-context-item:last-of-type { border-bottom: 0; padding-bottom: 0; }
+      .case-context-label { color: var(--color-text-muted); display: block; font-size: .75rem; margin-bottom: var(--space-1); }
+      .case-context-value { display: block; overflow-wrap: anywhere; }
+      .case-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-4); }
+      .case-actions .secondary { background: transparent; border-color: var(--color-border-strong); color: var(--color-text); }
+      .case-actions .secondary:hover { background: var(--color-surface); border-color: var(--color-primary); color: var(--color-primary); }
+      .run-review { min-width: 0; }
       .result-eyebrow {
         color: var(--color-text-muted);
         font-size: .75rem;
@@ -295,6 +307,7 @@ APP_HTML = """<!doctype html>
       @media (max-width: 52rem) {
         .metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         .dashboard-grid { grid-template-columns: 1fr; }
+        .review-layout { grid-template-columns: 1fr; }
         .queue-item { align-items: flex-start; flex-direction: column; }
       }
       .review-note {
@@ -560,6 +573,7 @@ APP_HTML = """<!doctype html>
         message("Loading review case…", "loading");
         try {
           const detail = await api(`/review-cases/${encodeURIComponent(caseId)}`);
+          currentCase = detail;
           reviewCaseDetails.set(caseId, detail);
           if (detail.current_run?.processing_run_id) {
             document.querySelector("#status-form input").value = detail.current_run.processing_run_id;
@@ -674,6 +688,7 @@ APP_HTML = """<!doctype html>
       const showLoginView = (statusMessage = "", statusTone = "info") => {
         currentUser = null;
         csrfToken = null;
+        currentCase = null;
         document.body.classList.remove("authenticated", "session-loading");
         document.querySelector("#session-loading").hidden = true;
         document.querySelector("#login-form").hidden = false;
@@ -695,6 +710,35 @@ APP_HTML = """<!doctype html>
       };
       let pendingCorrections = [];
       let currentRun = null;
+      let currentCase = null;
+      const bindCaseActions = () => {
+        const assignButton = document.querySelector("#assign-case");
+        const cancelButton = document.querySelector("#cancel-case");
+        const updateCase = async (button, endpoint, loadingText, successText) => {
+          setButtonBusy(button, true, loadingText);
+          message(loadingText, "loading");
+          try {
+            const updated = await api(endpoint, {
+              method: "POST",
+              headers: {"X-CSRF-Token": csrfToken}
+            });
+            currentCase = {...currentCase, ...updated};
+            renderRun(currentRun);
+            await loadDashboard();
+            message(successText, "success");
+          } catch (error) {
+            message(error.message, "error");
+          } finally {
+            setButtonBusy(button, false);
+          }
+        };
+        assignButton?.addEventListener("click", () =>
+          updateCase(assignButton, `/review-cases/${encodeURIComponent(currentCase.id)}/assign`, "Assigning…", "Case assigned to you.")
+        );
+        cancelButton?.addEventListener("click", () =>
+          updateCase(cancelButton, `/review-cases/${encodeURIComponent(currentCase.id)}/cancel`, "Cancelling…", "Case cancelled.")
+        );
+      };
       const renderRun = (run) => {
         currentRun = run;
         const fieldRows = (run.validation.fields || []).map((field) => `
@@ -710,8 +754,22 @@ APP_HTML = """<!doctype html>
           <tbody>${fieldRows}</tbody></table></div>
           <div class="action-row"><button id="save-correction" type="button">Save corrections</button></div>`
           : `<div class="empty-state"><strong>No extracted fields</strong><p>No fields are available for this processing run.</p></div>`;
+        const caseContext = currentCase
+          ? `<aside class="case-context" aria-labelledby="case-context-title">
+              <h3 id="case-context-title">Case context</h3>
+              <div class="case-context-item"><span class="case-context-label">Document</span><strong class="case-context-value">${escapeHtml(currentCase.document?.original_filename || "Document unavailable")}</strong></div>
+              <div class="case-context-item"><span class="case-context-label">Submitted by</span><span class="case-context-value">${escapeHtml(currentCase.document?.submitted_by_username || "Submitter unavailable")}</span></div>
+              <div class="case-context-item"><span class="case-context-label">Case status</span><span class="case-context-value">${escapeHtml(formatStateLabel(currentCase.status))}</span></div>
+              <div class="case-context-item"><span class="case-context-label">Priority</span><span class="case-context-value">${escapeHtml(formatStateLabel(currentCase.priority))}</span></div>
+              <div class="case-context-item"><span class="case-context-label">Created</span><span class="case-context-value">${escapeHtml(formatDate(currentCase.created_at))}</span></div>
+              ${["resolved", "cancelled"].includes(currentCase.status) ? "" : `<div class="case-actions"><button id="assign-case" type="button">Assign to me</button><button id="cancel-case" class="secondary" type="button">Cancel case</button></div>`}
+            </aside>`
+          : "";
+        const layoutStart = currentCase ? `<div class="review-layout">${caseContext}<div class="run-review">` : `<div class="run-review">`;
+        const layoutEnd = currentCase ? "</div></div>" : "</div>";
         document.querySelector("#result").hidden = false;
         document.querySelector("#result").innerHTML = `
+          ${layoutStart}
           <div class="result-header">
             <div>
               <p class="result-eyebrow">Processing run</p>
@@ -724,7 +782,8 @@ APP_HTML = """<!doctype html>
             <div class="summary-item"><span>Validation outcome</span><strong>${escapeHtml(formatStateLabel(run.validation.outcome))}</strong></div>
           </div>
           <p class="review-note">${escapeHtml(run.validation.reason_code || "No review reason")}</p>
-          ${fieldsMarkup}`;
+          ${fieldsMarkup}${layoutEnd}`;
+        bindCaseActions();
         if (!fieldRows) return;
         document.querySelector("#save-correction").addEventListener("click", async () => {
           try {
@@ -822,6 +881,7 @@ APP_HTML = """<!doctype html>
           const result = await api("/documents", {
             method: "POST", headers: {"X-CSRF-Token": csrfToken}, body: new FormData(event.target)
           });
+          currentCase = null;
           document.querySelector("#status-form input").value = result.processing_run_id;
           renderRun(await api(`/processing-runs/${encodeURIComponent(result.processing_run_id)}`));
           message("Invoice processed.", "success");
@@ -833,7 +893,7 @@ APP_HTML = """<!doctype html>
         const submitButton = event.target.querySelector('button[type="submit"]');
         setButtonBusy(submitButton, true, "Loading run…");
         message("Loading processing run…", "loading");
-        try { await loadRun(event.target.run_id.value); message("Status loaded.", "success"); }
+        try { currentCase = null; await loadRun(event.target.run_id.value); message("Status loaded.", "success"); }
         catch (error) { message(error.message, "error"); }
         finally { setButtonBusy(submitButton, false); }
       });
