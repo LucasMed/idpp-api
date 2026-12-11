@@ -43,6 +43,15 @@ class UserUpdateInput(StrictInput):
         return self
 
 
+class PasswordResetInput(StrictInput):
+    temporary_password: str = Field(min_length=12, max_length=1024)
+
+
+class PasswordChangeInput(StrictInput):
+    current_password: str = Field(min_length=1, max_length=1024)
+    new_password: str = Field(min_length=12, max_length=1024)
+
+
 class InvoiceCorrectionInput(StrictInput):
     field: InvoiceFieldName
     value: str = Field(min_length=1, max_length=500)

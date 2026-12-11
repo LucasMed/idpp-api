@@ -13,6 +13,7 @@ export default function UsersPage() {
   const [notice, setNotice] = useState('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [temporaryPasswords, setTemporaryPasswords] = useState<Record<string, string>>({})
 
   async function loadUsers() {
     setUsers(await apiGet<User[]>('/admin/users'))
@@ -63,6 +64,42 @@ export default function UsersPage() {
       await loadUsers()
     } catch (saveError) {
       setError(errorMessage(saveError))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function revokeSessions(userId: string) {
+    setError('')
+    setNotice('')
+    setSaving(true)
+    try {
+      await apiPost<User>(`/admin/users/${userId}/revoke-sessions`)
+      setNotice('Active sessions revoked.')
+    } catch (actionError) {
+      setError(errorMessage(actionError))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function resetPassword(userId: string) {
+    const temporaryPassword = temporaryPasswords[userId]?.trim() ?? ''
+    if (temporaryPassword.length < 12) {
+      setError('Temporary passwords must contain at least 12 characters.')
+      return
+    }
+    setError('')
+    setNotice('')
+    setSaving(true)
+    try {
+      const updated = await apiPost<User>(`/admin/users/${userId}/reset-password`, {
+        temporary_password: temporaryPassword,
+      })
+      setTemporaryPasswords((current) => ({ ...current, [userId]: '' }))
+      setNotice(`Temporary password set for ${updated.username}.`)
+    } catch (actionError) {
+      setError(errorMessage(actionError))
     } finally {
       setSaving(false)
     }
@@ -156,6 +193,29 @@ export default function UsersPage() {
                           onClick={() => void updateUser(user.id, { is_active: !user.is_active })}
                           type="button"
                         >{user.is_active ? 'Disable' : 'Enable'}</button>
+                        <button
+                          className="button button-secondary button-small"
+                          disabled={saving}
+                          onClick={() => void revokeSessions(user.id)}
+                          type="button"
+                        >Revoke sessions</button>
+                        <input
+                          aria-label={`Temporary password for ${user.username}`}
+                          minLength={12}
+                          onChange={(event) => setTemporaryPasswords((current) => ({
+                            ...current,
+                            [user.id]: event.target.value,
+                          }))}
+                          placeholder="Temporary password"
+                          type="password"
+                          value={temporaryPasswords[user.id] ?? ''}
+                        />
+                        <button
+                          className="button button-secondary button-small"
+                          disabled={saving || (temporaryPasswords[user.id]?.trim().length ?? 0) < 12}
+                          onClick={() => void resetPassword(user.id)}
+                          type="button"
+                        >Reset password</button>
                       </td>
                     </tr>
                   )

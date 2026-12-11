@@ -454,6 +454,38 @@
                         "url": "{{base_url}}/admin/users/{{target_user_id}}"
                     },
                     "response": []
+                },
+                {
+                    "name": "Revoke user sessions",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {"key": "Accept", "value": "application/json"},
+                            {"key": "Cookie", "value": "idpp_session={{session_token}}"},
+                            {"key": "X-CSRF-Token", "value": "{{csrf_token}}"}
+                        ],
+                        "url": "{{base_url}}/admin/users/{{target_user_id}}/revoke-sessions"
+                    },
+                    "response": []
+                },
+                {
+                    "name": "Reset user password",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {"key": "Accept", "value": "application/json"},
+                            {"key": "Content-Type", "value": "application/json"},
+                            {"key": "Cookie", "value": "idpp_session={{session_token}}"},
+                            {"key": "X-CSRF-Token", "value": "{{csrf_token}}"}
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"temporary_password\": \"REPLACE_WITH_TEMPORARY_PASSWORD\"\n}",
+                            "options": {"raw": {"language": "json"}}
+                        },
+                        "url": "{{base_url}}/admin/users/{{target_user_id}}/reset-password"
+                    },
+                    "response": []
                 }
             ]
         },

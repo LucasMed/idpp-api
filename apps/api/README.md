@@ -131,6 +131,9 @@ See [`../../.env.example`](../../.env.example) for the workspace's local-develop
 | `GET` | `/admin/users` | Administrator | Lists user accounts. |
 | `POST` | `/admin/users` | Administrator | Creates a user account. |
 | `PATCH` | `/admin/users/{id}` | Administrator | Updates a user's account, role, or active status. |
+| `POST` | `/admin/users/{id}/revoke-sessions` | Administrator + CSRF | Revokes every active session for the target account and records an audit event. |
+| `POST` | `/admin/users/{id}/reset-password` | Administrator + CSRF | Sets a temporary password of at least 12 characters, enables forced change, revokes sessions, and records an audit event. |
+| `POST` | `/auth/change-password` | Authenticated + CSRF | Verifies the current password, sets a new password of at least 12 characters, clears forced-change state, and revokes other sessions. |
 | `GET` | `/intake-attempts` | Authenticated | Lists upload attempts. Submitters see only their own; reviewers and administrators see all. Optional `status` filter and `limit`. |
 | `GET` | `/intake-attempts/{id}` | Authenticated | Returns one upload attempt, including the failed stage, error code, safe display message, and retryability. |
 | `GET` | `/processing-runs/{id}/issues` | Reviewer or administrator | Lists the problems detected for a processing run. |
