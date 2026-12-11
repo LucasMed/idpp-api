@@ -52,6 +52,7 @@ from idpp.invoice_extraction import (
 )
 from idpp.invoice_validation import FieldSource, validation_payload
 from idpp.models import (
+    AuditEvent,
     AuthSession,
     Document,
     IntakeAttempt,
@@ -510,6 +511,57 @@ def create_app(
         response.status_code = status.HTTP_204_NO_CONTENT
         return response
 
+    @app.get("/admin/audit-events")
+    def list_audit_events(
+        actor: AdminActor,
+        db: DbSession,
+        actor_user_id: Annotated[UUID | None, Query()] = None,
+        target_type: Annotated[str | None, Query()] = None,
+        target_id: Annotated[UUID | None, Query()] = None,
+        action: Annotated[str | None, Query()] = None,
+        from_: Annotated[datetime | None, Query(alias="from")] = None,
+        to: Annotated[datetime | None, Query(alias="to")] = None,
+        limit: Annotated[int, Query(ge=1, le=100)] = 50,
+        offset: Annotated[int, Query(ge=0)] = 0,
+    ) -> list[dict[str, object]]:
+        if from_ is not None:
+            from_ = (
+                from_.replace(tzinfo=UTC)
+                if from_.tzinfo is None
+                else from_.astimezone(UTC)
+            )
+        if to is not None:
+            to = to.replace(tzinfo=UTC) if to.tzinfo is None else to.astimezone(UTC)
+        if from_ is not None and to is not None and from_ > to:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="The from date must be earlier than or equal to the to date.",
+            )
+
+        statement = select(AuditEvent)
+        if actor_user_id is not None:
+            statement = statement.where(AuditEvent.actor_user_id == actor_user_id)
+        if target_type is not None:
+            statement = statement.where(AuditEvent.target_type == target_type)
+        if target_id is not None:
+            statement = statement.where(AuditEvent.target_id == target_id)
+        if action is not None:
+            statement = statement.where(AuditEvent.event_type == action)
+        if from_ is not None:
+            statement = statement.where(AuditEvent.occurred_at >= from_)
+        if to is not None:
+            statement = statement.where(AuditEvent.occurred_at <= to)
+
+        events = db.scalars(
+            statement.order_by(AuditEvent.occurred_at.desc(), AuditEvent.id.desc())
+            .limit(limit)
+            .offset(offset)
+        ).all()
+        actor_ids = {event.actor_user_id for event in events if event.actor_user_id is not None}
+        users = db.scalars(select(User).where(User.id.in_(actor_ids))).all() if actor_ids else []
+        usernames = {user.id: user.username for user in users}
+        return [_audit_event_payload(event, usernames) for event in events]
+
     @app.get("/admin/users")
     def list_users(
         actor: AdminActor,
@@ -920,6 +972,43 @@ def _intake_attempt_payload(attempt: IntakeAttempt) -> dict[str, object]:
         "original_filename": attempt.original_filename,
         "created_at": attempt.created_at.isoformat(),
         "completed_at": attempt.completed_at.isoformat() if attempt.completed_at else None,
+    }
+
+
+def _safe_audit_details(details: dict[str, object]) -> dict[str, object]:
+    sensitive_names = ("password", "session", "token", "secret", "credential")
+
+    def _safe_value(value: object) -> object:
+        if isinstance(value, dict):
+            return _safe_audit_details(value)
+        if isinstance(value, list):
+            return [_safe_value(item) for item in value]
+        return value
+
+    return {
+        key: _safe_value(value)
+        for key, value in details.items()
+        if not any(name in key.casefold() for name in sensitive_names)
+    }
+
+
+def _audit_event_payload(
+    event: AuditEvent,
+    usernames: dict[UUID, str],
+) -> dict[str, object]:
+    return {
+        "id": str(event.id),
+        "actor_type": event.actor_type.value,
+        "actor_user_id": str(event.actor_user_id) if event.actor_user_id else None,
+        "actor_username": (
+            usernames.get(event.actor_user_id) if event.actor_user_id is not None else None
+        ),
+        "actor_system": event.actor_system,
+        "action": event.event_type,
+        "target_type": event.target_type,
+        "target_id": str(event.target_id),
+        "details": _safe_audit_details(event.details),
+        "occurred_at": event.occurred_at.isoformat(),
     }
 
 
