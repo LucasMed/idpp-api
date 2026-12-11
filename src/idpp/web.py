@@ -224,6 +224,18 @@ APP_HTML = """<!doctype html>
       .case-actions .secondary { background: transparent; border-color: var(--color-border-strong); color: var(--color-text); }
       .case-actions .secondary:hover { background: var(--color-surface); border-color: var(--color-primary); color: var(--color-primary); }
       .run-review { min-width: 0; }
+      .field-list { display: grid; gap: var(--space-3); margin: var(--space-4) 0; }
+      .field-card { background: var(--color-surface); border: 1px solid var(--color-border); border-left: 3px solid var(--color-border-strong); border-radius: var(--radius-sm); padding: var(--space-4); }
+      .field-card.accepted { border-left-color: var(--color-success); }
+      .field-card.needs_review, .field-card.not_found { border-left-color: var(--color-warning); }
+      .field-header { align-items: flex-start; display: flex; justify-content: space-between; gap: var(--space-3); }
+      .field-header h4 { font-size: 1rem; margin: 0; }
+      .field-values { display: grid; gap: var(--space-3); grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: var(--space-3); }
+      .field-value-label { color: var(--color-text-muted); display: block; font-size: .75rem; margin-bottom: var(--space-1); }
+      .field-value-content { display: block; overflow-wrap: anywhere; }
+      .field-evidence, .field-reason { color: var(--color-text-muted); font-size: .8125rem; margin: var(--space-3) 0 0; }
+      .field-correction { font-size: .875rem; margin-bottom: 0; }
+      .field-correction input { margin-top: var(--space-1); }
       .result-eyebrow {
         color: var(--color-text-muted);
         font-size: .75rem;
@@ -742,16 +754,21 @@ APP_HTML = """<!doctype html>
       const renderRun = (run) => {
         currentRun = run;
         const fieldRows = (run.validation.fields || []).map((field) => `
-          <tr>
-            <td>${escapeHtml(field.field)}</td>
-            <td class="${escapeHtml(field.state)}">${escapeHtml(formatStateLabel(field.state))}</td>
-            <td>${escapeHtml(field.validated_value || field.value || "")}</td>
-            <td>${escapeHtml((field.evidence_refs || []).join(", "))}</td>
-            <td>${field.state === "accepted" ? "" : `<input data-field="${escapeHtml(field.field)}" value="${escapeHtml(field.value || "")}" maxlength="500">`}</td>
-          </tr>`).join("");
+          <article class="field-card ${escapeHtml(field.state)}">
+            <div class="field-header">
+              <h4>${escapeHtml(formatStateLabel(field.field))}</h4>
+              <span class="status-badge">${escapeHtml(formatStateLabel(field.state))}</span>
+            </div>
+            <div class="field-values">
+              <div><span class="field-value-label">Detected value</span><strong class="field-value-content">${escapeHtml(field.value || "Not available")}</strong></div>
+              <div><span class="field-value-label">Confirmed value</span><strong class="field-value-content">${escapeHtml(field.validated_value || "Not confirmed")}</strong></div>
+            </div>
+            <p class="field-evidence">Evidence: ${escapeHtml((field.evidence_refs || []).join(", ") || "No evidence references")}</p>
+            ${field.reason_code ? `<p class="field-reason">Review reason: ${escapeHtml(formatStateLabel(field.reason_code))}</p>` : ""}
+            ${field.state === "accepted" ? "" : `<label class="field-correction">Correction<input data-field="${escapeHtml(field.field)}" value="${escapeHtml(field.value || "")}" maxlength="500"></label>`}
+          </article>`).join("");
         const fieldsMarkup = fieldRows
-          ? `<div class="table-container"><table><thead><tr><th>Field</th><th>State</th><th>Value</th><th>Evidence</th><th>Correction</th></tr></thead>
-          <tbody>${fieldRows}</tbody></table></div>
+          ? `<div class="field-list">${fieldRows}</div>
           <div class="action-row"><button id="save-correction" type="button">Save corrections</button></div>`
           : `<div class="empty-state"><strong>No extracted fields</strong><p>No fields are available for this processing run.</p></div>`;
         const caseContext = currentCase
@@ -829,7 +846,7 @@ APP_HTML = """<!doctype html>
           const result = await api(`/processing-runs/${encodeURIComponent(currentRun.processing_run_id)}/corrections/batch`, {
             method: "POST",
             headers: {"Content-Type": "application/json", "X-CSRF-Token": csrfToken},
-            body: JSON.stringify({corrections: pendingCorrections})
+            body: JSON.stringify({corrections: pendingCorrections, expected_run_id: currentRun.processing_run_id})
           });
           pendingCorrections = [];
           await refreshCsrf();
