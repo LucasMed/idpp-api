@@ -359,6 +359,8 @@ APP_HTML = """<!doctype html>
       .metric-value { color: var(--color-text); display: block; font-size: 1.5rem; font-weight: 750; margin-top: var(--space-1); }
       .dashboard-filters { align-items: end; border-top: 1px solid var(--color-border); display: flex; flex-wrap: wrap; gap: var(--space-3); padding-top: var(--space-4); }
       .dashboard-filters label { flex: 1 1 10rem; margin: 0; }
+      .dashboard-filters .checkbox-filter, .queue-filters .checkbox-filter { align-items: center; display: flex; flex: 0 0 auto; gap: var(--space-2); min-height: 2.75rem; }
+      .dashboard-filters .checkbox-filter input, .queue-filters .checkbox-filter input { flex: 0 0 1.25rem; margin: 0; width: 1.25rem; }
       .dashboard-filters select { background: var(--color-surface); border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); display: block; font: inherit; margin-top: var(--space-1); padding: .5rem; width: 100%; }
       .dashboard-filters input[type="checkbox"] { display: inline-block; margin: 0 var(--space-1) 0 0; width: auto; }
       .dashboard-grid { display: grid; gap: var(--space-4); grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -500,7 +502,7 @@ APP_HTML = """<!doctype html>
               <option value="low">Low</option>
             </select>
           </label>
-          <label><input id="dashboard-assigned-filter" type="checkbox"> My cases</label>
+          <label class="checkbox-filter"><input id="dashboard-assigned-filter" type="checkbox"> My cases</label>
         </div>
         <div class="dashboard-grid">
           <section class="dashboard-panel" aria-labelledby="dashboard-cases-title">
@@ -543,7 +545,7 @@ APP_HTML = """<!doctype html>
               <option value="newest">Newest first</option>
             </select>
           </label>
-          <label><input id="queue-assigned-filter" type="checkbox"> My cases</label>
+          <label class="checkbox-filter"><input id="queue-assigned-filter" type="checkbox"> My cases</label>
         </div>
         <div id="review-queue-list"></div>
       </section>
