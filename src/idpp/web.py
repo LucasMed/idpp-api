@@ -245,6 +245,15 @@ APP_HTML = """<!doctype html>
       .upload-dropzone p { margin: var(--space-1) 0 var(--space-3); }
       .upload-dropzone input { margin: 0 auto; max-width: 20rem; }
       .upload-file-name { color: var(--color-primary); display: block; font-size: .875rem; font-weight: 650; margin-top: var(--space-3); overflow-wrap: anywhere; }
+      .user-list { display: grid; gap: var(--space-3); list-style: none; margin: var(--space-4) 0 0; padding: 0; }
+      .user-row { align-items: center; border: 1px solid var(--color-border); border-radius: var(--radius-sm); display: grid; gap: var(--space-3); grid-template-columns: minmax(10rem, 1fr) 8rem 7rem auto; padding: var(--space-3); }
+      .user-row input, .user-row select { margin: 0; width: 100%; }
+      .user-row input[type="checkbox"] { width: auto; }
+      .user-state { align-items: center; color: var(--color-text-muted); display: flex; font-size: .8125rem; gap: var(--space-1); }
+      @media (max-width: 52rem) {
+        .user-row { grid-template-columns: 1fr 1fr; }
+        .user-row .user-name-input { grid-column: 1 / -1; }
+      }
       .field-correction input { margin-top: var(--space-1); }
       .result-eyebrow {
         color: var(--color-text-muted);
@@ -479,6 +488,20 @@ APP_HTML = """<!doctype html>
         </div>
         <div id="review-queue-list"></div>
       </section>
+      <section id="admin-users" data-roles="admin" aria-labelledby="admin-users-title" hidden>
+        <div class="queue-heading">
+          <div><h3 id="admin-users-title">User administration</h3><p>Manage accounts, roles, and active access.</p></div>
+          <button id="refresh-users" type="button">Refresh</button>
+        </div>
+        <form id="create-user-form">
+          <h3>Create user</h3>
+          <label>Username<input name="username" required maxlength="120"></label>
+          <label>Temporary password<input name="password" type="password" required maxlength="1024"></label>
+          <label>Role<select name="role"><option value="submitter">Submitter</option><option value="reviewer">Reviewer</option><option value="admin">Admin</option></select></label>
+          <button type="submit">Create user</button>
+        </form>
+        <div id="users-list"></div>
+      </section>
       <form id="upload-form" aria-labelledby="upload-title">
         <h3 id="upload-title">Upload document</h3>
         <div id="upload-dropzone" class="upload-dropzone" role="button" tabindex="0" aria-controls="invoice-file">
@@ -701,6 +724,53 @@ APP_HTML = """<!doctype html>
           message(error.message, "error");
         }
       };
+      const renderUsers = (users) => {
+        const list = document.querySelector("#users-list");
+        list.innerHTML = users.length
+          ? `<ul class="user-list">${users.map((user) => `
+              <li class="user-row" data-user-id="${escapeHtml(user.id)}">
+                <input class="user-name-input" name="username" value="${escapeHtml(user.username)}" maxlength="120" aria-label="Username">
+                <select name="role" aria-label="Role">
+                  ${["submitter", "reviewer", "admin"].map((role) => `<option value="${role}"${user.role === role ? " selected" : ""}>${escapeHtml(formatStateLabel(role))}</option>`).join("")}
+                </select>
+                <label class="user-state"><input name="is_active" type="checkbox"${user.is_active ? " checked" : ""}> Active</label>
+                <button class="save-user-button" type="button">Save</button>
+              </li>`).join("")}</ul>`
+          : dashboardEmpty("No users have been created yet.");
+      };
+      const loadUsers = async () => {
+        if (!currentUser || currentUser.role !== "admin") return;
+        try {
+          renderUsers(await api("/admin/users"));
+        } catch (error) {
+          message(error.message, "error");
+        }
+      };
+      const updateUser = async (row, button) => {
+        const username = row.querySelector('[name="username"]').value.trim();
+        const role = row.querySelector('[name="role"]').value;
+        const isActive = row.querySelector('[name="is_active"]').checked;
+        if (!username) {
+          message("Username is required.", "error");
+          return;
+        }
+        if (!window.confirm("Apply this account change?")) return;
+        setButtonBusy(button, true, "Saving…");
+        message("Saving user changes…", "loading");
+        try {
+          await api(`/admin/users/${encodeURIComponent(row.dataset.userId)}`, {
+            method: "PATCH",
+            headers: {"Content-Type": "application/json", "X-CSRF-Token": csrfToken},
+            body: JSON.stringify({username, role, is_active: isActive})
+          });
+          await loadUsers();
+          message("User changes saved.", "success");
+        } catch (error) {
+          message(error.message, "error");
+        } finally {
+          setButtonBusy(button, false);
+        }
+      };
       const showAuthenticatedView = (user) => {
         currentUser = user;
         document.querySelector("#current-user-name").textContent = user.username;
@@ -730,6 +800,7 @@ APP_HTML = """<!doctype html>
           await refreshCsrf();
           showAuthenticatedView(user);
           await loadDashboard();
+          await loadUsers();
         } catch (error) {
           if (error.status === 401) showLoginView();
           else showLoginView("Unable to load your session. Please try again.", "error");
@@ -935,6 +1006,7 @@ APP_HTML = """<!doctype html>
           await refreshCsrf();
           showAuthenticatedView(await api("/auth/me"));
           await loadDashboard();
+          await loadUsers();
           message("Signed in.", "success");
         } catch (error) { message(error.message, "error"); }
         finally { setButtonBusy(submitButton, false); }
@@ -998,6 +1070,40 @@ APP_HTML = """<!doctype html>
       document.querySelector("#queue-priority-filter").addEventListener("change", renderReviewQueue);
       document.querySelector("#queue-sort").addEventListener("change", renderReviewQueue);
       document.querySelector("#queue-assigned-filter").addEventListener("change", renderReviewQueue);
+      document.querySelector("#users-list").addEventListener("click", (event) => {
+        const button = event.target.closest(".save-user-button");
+        if (button) updateUser(button.closest(".user-row"), button);
+      });
+      document.querySelector("#refresh-users").addEventListener("click", async (event) => {
+        setButtonBusy(event.target, true, "Refreshing…");
+        await loadUsers();
+        setButtonBusy(event.target, false);
+      });
+      document.querySelector("#create-user-form").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const submitButton = event.target.querySelector('button[type="submit"]');
+        setButtonBusy(submitButton, true, "Creating…");
+        message("Creating user…", "loading");
+        try {
+          const form = new FormData(event.target);
+          await api("/admin/users", {
+            method: "POST",
+            headers: {"Content-Type": "application/json", "X-CSRF-Token": csrfToken},
+            body: JSON.stringify({
+              username: form.get("username"),
+              password: form.get("password"),
+              role: form.get("role")
+            })
+          });
+          event.target.reset();
+          await loadUsers();
+          message("User created.", "success");
+        } catch (error) {
+          message(error.message, "error");
+        } finally {
+          setButtonBusy(submitButton, false);
+        }
+      });
       loadSession();
     </script>
   </body>
