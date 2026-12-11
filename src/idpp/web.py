@@ -280,9 +280,22 @@ APP_HTML = """<!doctype html>
       .dashboard-list small { color: var(--color-text-muted); display: block; margin-top: var(--space-1); }
       .dashboard-list .status-badge { display: inline-block; margin-top: var(--space-2); }
       .dashboard-panel .empty-state { margin: var(--space-3) 0 0; }
+      .queue-heading { align-items: flex-start; display: flex; justify-content: space-between; }
+      .queue-heading p { margin-bottom: 0; }
+      .queue-filters { align-items: end; border-top: 1px solid var(--color-border); display: flex; flex-wrap: wrap; gap: var(--space-3); padding-top: var(--space-4); }
+      .queue-filters label { flex: 1 1 9rem; margin: 0; }
+      .queue-filters select { background: var(--color-surface); border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); display: block; font: inherit; margin-top: var(--space-1); padding: .5rem; width: 100%; }
+      .queue-list { list-style: none; margin: var(--space-4) 0 0; padding: 0; }
+      .queue-item { align-items: center; border-bottom: 1px solid var(--color-border); display: flex; gap: var(--space-4); justify-content: space-between; padding: var(--space-4) 0; }
+      .queue-item:last-child { border-bottom: 0; }
+      .queue-item-content { min-width: 0; }
+      .queue-item-content strong { display: block; overflow-wrap: anywhere; }
+      .queue-item-content small { color: var(--color-text-muted); display: block; margin-top: var(--space-1); }
+      .queue-item .status-badge { display: inline-block; margin-top: var(--space-2); }
       @media (max-width: 52rem) {
         .metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         .dashboard-grid { grid-template-columns: 1fr; }
+        .queue-item { align-items: flex-start; flex-direction: column; }
       }
       .review-note {
         background: var(--color-warning-soft);
@@ -321,7 +334,7 @@ APP_HTML = """<!doctype html>
         <p class="sidebar-label">Backoffice</p>
         <nav class="sidebar-nav" aria-label="Sections">
           <a class="sidebar-item active" data-roles="submitter,reviewer,admin" href="#dashboard" aria-current="page"><span class="sidebar-item-marker"></span>Dashboard</a>
-          <a class="sidebar-item" data-roles="reviewer,admin" href="#workspace"><span class="sidebar-item-marker"></span>Review queue</a>
+          <a class="sidebar-item" data-roles="reviewer,admin" href="#review-queue"><span class="sidebar-item-marker"></span>Review queue</a>
           <a class="sidebar-item" data-roles="reviewer,admin" href="#dashboard-documents-title"><span class="sidebar-item-marker"></span>Documents</a>
           <a class="sidebar-item" data-roles="submitter,reviewer,admin" href="#workspace"><span class="sidebar-item-marker"></span>Upload</a>
           <a class="sidebar-item" data-roles="admin" href="#workspace"><span class="sidebar-item-marker"></span>Users</a>
@@ -397,6 +410,40 @@ APP_HTML = """<!doctype html>
           </section>
         </div>
       </section>
+      <section id="review-queue" data-roles="reviewer,admin" aria-labelledby="review-queue-title">
+        <div class="queue-heading">
+          <div><h3 id="review-queue-title">Review queue</h3><p>Cases that require reviewer attention.</p></div>
+          <button id="refresh-queue" type="button">Refresh</button>
+        </div>
+        <div class="queue-filters">
+          <label>Status
+            <select id="queue-status-filter">
+              <option value="">All statuses</option>
+              <option value="open">Open</option>
+              <option value="in_review">In Review</option>
+              <option value="resolved">Resolved</option>
+              <option value="cancelled">Cancelled</option>
+            </select>
+          </label>
+          <label>Priority
+            <select id="queue-priority-filter">
+              <option value="">All priorities</option>
+              <option value="high">High</option>
+              <option value="normal">Normal</option>
+              <option value="low">Low</option>
+            </select>
+          </label>
+          <label>Order
+            <select id="queue-sort">
+              <option value="priority">Priority</option>
+              <option value="oldest">Oldest first</option>
+              <option value="newest">Newest first</option>
+            </select>
+          </label>
+          <label><input id="queue-assigned-filter" type="checkbox"> My cases</label>
+        </div>
+        <div id="review-queue-list"></div>
+      </section>
       <form id="upload-form" aria-labelledby="upload-title">
         <h3 id="upload-title">Upload document</h3>
         <label>Invoice file <input name="file" type="file" accept=".pdf,.jpg,.jpeg,.png" required></label>
@@ -460,9 +507,72 @@ APP_HTML = """<!doctype html>
         });
       };
       const dashboardState = {cases: [], documents: [], attempts: []};
+      const reviewCaseDetails = new Map();
       const canReviewCases = () => currentUser && ["reviewer", "admin"].includes(currentUser.role);
       const formatDate = (value) => value ? new Date(value).toLocaleString() : "Date unavailable";
       const dashboardEmpty = (text) => `<div class="empty-state"><strong>${escapeHtml(text)}</strong><p>There is nothing to show here yet.</p></div>`;
+      const hydrateReviewCaseDetails = async () => {
+        reviewCaseDetails.clear();
+        await Promise.all(dashboardState.cases.slice(0, 20).map(async (item) => {
+          try {
+            reviewCaseDetails.set(item.id, await api(`/review-cases/${encodeURIComponent(item.id)}`));
+          } catch (error) {
+            if (error.status !== 404) console.warn("Unable to load review case details.", error);
+          }
+        }));
+      };
+      const renderReviewQueue = () => {
+        const statusFilter = document.querySelector("#queue-status-filter").value;
+        const priorityFilter = document.querySelector("#queue-priority-filter").value;
+        const sortOrder = document.querySelector("#queue-sort").value;
+        const assignedFilter = document.querySelector("#queue-assigned-filter").checked;
+        const priorityRank = {high: 0, normal: 1, low: 2};
+        const visibleCases = dashboardState.cases
+          .filter((item) =>
+            (!statusFilter || item.status === statusFilter) &&
+            (!priorityFilter || item.priority === priorityFilter) &&
+            (!assignedFilter || item.assigned_reviewer_user_id === currentUser.id)
+          )
+          .sort((left, right) => {
+            if (sortOrder === "oldest") return left.created_at.localeCompare(right.created_at);
+            if (sortOrder === "newest") return right.created_at.localeCompare(left.created_at);
+            return (priorityRank[left.priority] ?? 9) - (priorityRank[right.priority] ?? 9);
+          });
+        const list = document.querySelector("#review-queue-list");
+        list.innerHTML = visibleCases.length
+          ? `<ul class="queue-list">${visibleCases.map((item) => {
+              const detail = reviewCaseDetails.get(item.id);
+              const documentName = detail?.document?.original_filename || "Review case";
+              const submitter = detail?.document?.submitted_by_username || "Submitter unavailable";
+              return `<li class="queue-item">
+                <div class="queue-item-content">
+                  <strong>${escapeHtml(documentName)}</strong>
+                  <small>${escapeHtml(submitter)} · ${escapeHtml(formatDate(item.created_at))}</small>
+                  <span class="status-badge">${escapeHtml(formatStateLabel(item.status))} · ${escapeHtml(formatStateLabel(item.priority))}</span>
+                </div>
+                <button class="open-case-button" data-case-id="${escapeHtml(item.id)}" type="button">Open case</button>
+              </li>`;
+            }).join("")}</ul>`
+          : dashboardEmpty("No review cases match the current filters.");
+      };
+      const loadReviewCase = async (caseId, button) => {
+        setButtonBusy(button, true, "Opening…");
+        message("Loading review case…", "loading");
+        try {
+          const detail = await api(`/review-cases/${encodeURIComponent(caseId)}`);
+          reviewCaseDetails.set(caseId, detail);
+          if (detail.current_run?.processing_run_id) {
+            document.querySelector("#status-form input").value = detail.current_run.processing_run_id;
+            await loadRun(detail.current_run.processing_run_id);
+          }
+          document.querySelector("#result").scrollIntoView({behavior: "smooth", block: "start"});
+          message("Review case loaded.", "success");
+        } catch (error) {
+          message(error.message, "error");
+        } finally {
+          setButtonBusy(button, false);
+        }
+      };
       const renderDashboard = () => {
         const metrics = document.querySelector("#dashboard-metrics");
         const cases = dashboardState.cases;
@@ -542,7 +652,9 @@ APP_HTML = """<!doctype html>
             dashboardState.documents = [];
             dashboardState.attempts = await attemptsRequest;
           }
+          if (canReviewCases()) await hydrateReviewCaseDetails();
           renderDashboard();
+          if (canReviewCases()) renderReviewQueue();
           message("Dashboard updated.", "success");
         } catch (error) {
           message(error.message, "error");
@@ -733,6 +845,19 @@ APP_HTML = """<!doctype html>
       document.querySelector("#dashboard-status-filter").addEventListener("change", renderDashboard);
       document.querySelector("#dashboard-priority-filter").addEventListener("change", renderDashboard);
       document.querySelector("#dashboard-assigned-filter").addEventListener("change", renderDashboard);
+      document.querySelector("#review-queue-list").addEventListener("click", (event) => {
+        const button = event.target.closest(".open-case-button");
+        if (button) loadReviewCase(button.dataset.caseId, button);
+      });
+      document.querySelector("#refresh-queue").addEventListener("click", async (event) => {
+        setButtonBusy(event.target, true, "Refreshing…");
+        await loadDashboard();
+        setButtonBusy(event.target, false);
+      });
+      document.querySelector("#queue-status-filter").addEventListener("change", renderReviewQueue);
+      document.querySelector("#queue-priority-filter").addEventListener("change", renderReviewQueue);
+      document.querySelector("#queue-sort").addEventListener("change", renderReviewQueue);
+      document.querySelector("#queue-assigned-filter").addEventListener("change", renderReviewQueue);
       loadSession();
     </script>
   </body>
