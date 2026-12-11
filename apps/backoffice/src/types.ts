@@ -164,6 +164,19 @@ export interface ProcessingRun {
   manifest_sha256: string | null
 }
 
+export interface AuditEvent {
+  id: string
+  actor_type: 'human' | 'system'
+  actor_user_id: string | null
+  actor_username: string | null
+  actor_system: string | null
+  action: string
+  target_type: string
+  target_id: string
+  details: Record<string, unknown>
+  occurred_at: string
+}
+
 export interface IntakeAttempt {
   id: string
   document_id: string | null

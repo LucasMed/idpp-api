@@ -25,6 +25,7 @@ S11: PostgreSQL-backed tests cover authorization, each filter family, date range
 - [x] T2: Implement query filtering and response payload. Linked S3-S8.
 - [x] T3: Update API README and Postman collection. Linked S10.
 - [x] T4: Run focused and full verification. Linked S1-S11.
+- [x] T5: Add an administrator-only Audit log backoffice page. Linked S2, S9-S10.
 
 ## Log
 
@@ -33,3 +34,4 @@ L3: RED confirmed: 3 audit-log tests failed with 404 because the endpoint was ab
 L4: GREEN: focused audit-log tests passed 3/3 after implementing the endpoint.
 L5: Ruff passed; Postman JSON validated; the full API suite passed 191/191.
 L6: Independent recheck found and fixed nested sensitive-detail redaction, mixed timezone comparison, and missing Postman filters.
+L7: Backoffice audit UI added as a separate administrator-only navigation entry; typecheck, lint, and build passed.
