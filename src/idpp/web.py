@@ -260,6 +260,30 @@ APP_HTML = """<!doctype html>
       }
       .empty-state strong { color: var(--color-text); display: block; margin-bottom: var(--space-1); }
       .empty-state p { margin: 0; }
+      .dashboard-heading { align-items: flex-start; display: flex; justify-content: space-between; }
+      .dashboard-heading h3 { margin-bottom: var(--space-1); }
+      .dashboard-heading p { margin-bottom: 0; }
+      .metrics-grid { display: grid; gap: var(--space-3); grid-template-columns: repeat(4, minmax(0, 1fr)); margin: var(--space-5) 0; }
+      .metric-card { background: var(--color-surface-muted); border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: var(--space-3); }
+      .metric-label { color: var(--color-text-muted); display: block; font-size: .8125rem; }
+      .metric-value { color: var(--color-text); display: block; font-size: 1.5rem; font-weight: 750; margin-top: var(--space-1); }
+      .dashboard-filters { align-items: end; border-top: 1px solid var(--color-border); display: flex; flex-wrap: wrap; gap: var(--space-3); padding-top: var(--space-4); }
+      .dashboard-filters label { flex: 1 1 10rem; margin: 0; }
+      .dashboard-filters select { background: var(--color-surface); border: 1px solid var(--color-border-strong); border-radius: var(--radius-sm); display: block; font: inherit; margin-top: var(--space-1); padding: .5rem; width: 100%; }
+      .dashboard-filters input[type="checkbox"] { display: inline-block; margin: 0 var(--space-1) 0 0; width: auto; }
+      .dashboard-grid { display: grid; gap: var(--space-4); grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .dashboard-panel { box-shadow: none; margin: 0; }
+      .dashboard-list { list-style: none; margin: 0; padding: 0; }
+      .dashboard-list li { border-bottom: 1px solid var(--color-border); padding: var(--space-3) 0; }
+      .dashboard-list li:last-child { border-bottom: 0; }
+      .dashboard-list strong { display: block; overflow-wrap: anywhere; }
+      .dashboard-list small { color: var(--color-text-muted); display: block; margin-top: var(--space-1); }
+      .dashboard-list .status-badge { display: inline-block; margin-top: var(--space-2); }
+      .dashboard-panel .empty-state { margin: var(--space-3) 0 0; }
+      @media (max-width: 52rem) {
+        .metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .dashboard-grid { grid-template-columns: 1fr; }
+      }
       .review-note {
         background: var(--color-warning-soft);
         border-left: 3px solid var(--color-warning);
@@ -320,7 +344,7 @@ APP_HTML = """<!doctype html>
           </div>
         </header>
         <main class="app-shell">
-          <p id="message" class="message" role="status"></p>
+      <p id="message" class="message" role="status"></p>
     <form id="login-form" class="login-card" aria-labelledby="login-title">
       <div class="login-brand">
         <span class="brand-mark">ID</span>
@@ -335,6 +359,43 @@ APP_HTML = """<!doctype html>
     <section id="workspace" aria-labelledby="workspace-title" hidden>
       <h2 id="workspace-title">Process invoice</h2>
       <p>Upload an invoice or load an existing processing run to review its extracted fields.</p>
+      <section id="dashboard" aria-labelledby="dashboard-title">
+        <div class="dashboard-heading">
+          <div><h3 id="dashboard-title">Operational overview</h3><p>Work visible to your role.</p></div>
+          <button id="refresh-dashboard" type="button">Refresh</button>
+        </div>
+        <div id="dashboard-metrics" class="metrics-grid"></div>
+        <div id="dashboard-filters" class="dashboard-filters" hidden>
+          <label>Status
+            <select id="dashboard-status-filter">
+              <option value="">All statuses</option>
+              <option value="open">Open</option>
+              <option value="in_review">In Review</option>
+              <option value="resolved">Resolved</option>
+              <option value="cancelled">Cancelled</option>
+            </select>
+          </label>
+          <label>Priority
+            <select id="dashboard-priority-filter">
+              <option value="">All priorities</option>
+              <option value="high">High</option>
+              <option value="normal">Normal</option>
+              <option value="low">Low</option>
+            </select>
+          </label>
+          <label><input id="dashboard-assigned-filter" type="checkbox"> My cases</label>
+        </div>
+        <div class="dashboard-grid">
+          <section class="dashboard-panel" aria-labelledby="dashboard-cases-title">
+            <h3 id="dashboard-cases-title">Cases requiring attention</h3>
+            <div id="dashboard-cases"></div>
+          </section>
+          <section class="dashboard-panel" aria-labelledby="dashboard-documents-title">
+            <h3 id="dashboard-documents-title">Latest documents</h3>
+            <div id="dashboard-documents"></div>
+          </section>
+        </div>
+      </section>
       <form id="upload-form" aria-labelledby="upload-title">
         <h3 id="upload-title">Upload document</h3>
         <label>Invoice file <input name="file" type="file" accept=".pdf,.jpg,.jpeg,.png" required></label>
@@ -397,6 +458,95 @@ APP_HTML = """<!doctype html>
           item.hidden = !roles.includes(role);
         });
       };
+      const dashboardState = {cases: [], documents: [], attempts: []};
+      const canReviewCases = () => currentUser && ["reviewer", "admin"].includes(currentUser.role);
+      const formatDate = (value) => value ? new Date(value).toLocaleString() : "Date unavailable";
+      const dashboardEmpty = (text) => `<div class="empty-state"><strong>${escapeHtml(text)}</strong><p>There is nothing to show here yet.</p></div>`;
+      const renderDashboard = () => {
+        const metrics = document.querySelector("#dashboard-metrics");
+        const cases = dashboardState.cases;
+        const attempts = dashboardState.attempts;
+        const caseCounts = {
+          open: cases.filter((item) => item.status === "open").length,
+          in_review: cases.filter((item) => item.status === "in_review").length,
+          resolved: cases.filter((item) => item.status === "resolved").length,
+          cancelled: cases.filter((item) => item.status === "cancelled").length
+        };
+        const failedAttempts = attempts.filter((item) => ["failed", "rejected"].includes(item.status)).length;
+        const metricItems = canReviewCases()
+          ? [
+              ["Open cases", caseCounts.open],
+              ["In review", caseCounts.in_review],
+              ["Resolved", caseCounts.resolved],
+              ["Cancelled", caseCounts.cancelled],
+              ["Failed uploads", failedAttempts]
+            ]
+          : [["Failed uploads", failedAttempts]];
+        metrics.innerHTML = metricItems.map(([label, value]) =>
+          `<div class="metric-card"><span class="metric-label">${escapeHtml(label)}</span><strong class="metric-value">${value}</strong></div>`
+        ).join("");
+
+        const filters = document.querySelector("#dashboard-filters");
+        filters.hidden = !canReviewCases();
+        const statusFilter = document.querySelector("#dashboard-status-filter").value;
+        const priorityFilter = document.querySelector("#dashboard-priority-filter").value;
+        const assignedFilter = document.querySelector("#dashboard-assigned-filter").checked;
+        const visibleCases = cases.filter((item) =>
+          (!statusFilter || item.status === statusFilter) &&
+          (!priorityFilter || item.priority === priorityFilter) &&
+          (!assignedFilter || item.assigned_reviewer_user_id === currentUser.id)
+        );
+        document.querySelector("#dashboard-cases").innerHTML = canReviewCases()
+          ? (visibleCases.length
+            ? `<ul class="dashboard-list">${visibleCases.slice(0, 5).map((item) =>
+                `<li><strong>Review case</strong><small>${escapeHtml(formatStateLabel(item.priority))} priority · ${escapeHtml(formatDate(item.created_at))}</small><span class="status-badge">${escapeHtml(formatStateLabel(item.status))}</span></li>`
+              ).join("")}</ul>`
+            : dashboardEmpty("No review cases match the current filters."))
+          : dashboardEmpty("Review queue is available to reviewers and administrators.");
+
+        const documentsTitle = document.querySelector("#dashboard-documents-title");
+        const documentList = document.querySelector("#dashboard-documents");
+        if (canReviewCases()) {
+          documentsTitle.textContent = "Latest documents";
+          documentList.innerHTML = dashboardState.documents.length
+            ? `<ul class="dashboard-list">${dashboardState.documents.slice(0, 5).map((item) =>
+                `<li><strong>${escapeHtml(item.original_filename)}</strong><small>${escapeHtml(item.submitted_by_username || "Submitter unavailable")} · ${escapeHtml(formatDate(item.created_at))}</small>${item.latest_run ? `<span class="status-badge">${escapeHtml(formatStateLabel(item.latest_run.status))}</span>` : ""}</li>`
+              ).join("")}</ul>`
+            : dashboardEmpty("No processed documents yet.");
+        } else {
+          documentsTitle.textContent = "Recent upload attempts";
+          documentList.innerHTML = dashboardState.attempts.length
+            ? `<ul class="dashboard-list">${dashboardState.attempts.slice(0, 5).map((item) =>
+                `<li><strong>${escapeHtml(item.original_filename || "Unnamed document")}</strong><small>${escapeHtml(formatDate(item.created_at))}</small><span class="status-badge">${escapeHtml(formatStateLabel(item.status))}</span></li>`
+              ).join("")}</ul>`
+            : dashboardEmpty("No upload attempts yet.");
+        }
+      };
+      const loadDashboard = async () => {
+        if (!currentUser) return;
+        message("Loading dashboard…", "loading");
+        try {
+          const attemptsRequest = api("/intake-attempts?limit=50");
+          if (canReviewCases()) {
+            const [cases, documents, attempts] = await Promise.all([
+              api("/review-cases?limit=100"),
+              api("/documents?limit=5"),
+              attemptsRequest
+            ]);
+            dashboardState.cases = cases;
+            dashboardState.documents = documents;
+            dashboardState.attempts = attempts;
+          } else {
+            dashboardState.cases = [];
+            dashboardState.documents = [];
+            dashboardState.attempts = await attemptsRequest;
+          }
+          renderDashboard();
+          message("Dashboard updated.", "success");
+        } catch (error) {
+          message(error.message, "error");
+        }
+      };
       const showAuthenticatedView = (user) => {
         currentUser = user;
         document.querySelector("#current-user-name").textContent = user.username;
@@ -424,6 +574,7 @@ APP_HTML = """<!doctype html>
           const user = await api("/auth/me");
           await refreshCsrf();
           showAuthenticatedView(user);
+          await loadDashboard();
         } catch (error) {
           if (error.status === 401) showLoginView();
           else showLoginView("Unable to load your session. Please try again.", "error");
@@ -532,6 +683,7 @@ APP_HTML = """<!doctype html>
           });
           await refreshCsrf();
           showAuthenticatedView(await api("/auth/me"));
+          await loadDashboard();
           message("Signed in.", "success");
         } catch (error) { message(error.message, "error"); }
         finally { setButtonBusy(submitButton, false); }
@@ -572,6 +724,14 @@ APP_HTML = """<!doctype html>
         catch (error) { message(error.message, "error"); }
         finally { setButtonBusy(submitButton, false); }
       });
+      document.querySelector("#refresh-dashboard").addEventListener("click", async (event) => {
+        setButtonBusy(event.target, true, "Refreshing…");
+        await loadDashboard();
+        setButtonBusy(event.target, false);
+      });
+      document.querySelector("#dashboard-status-filter").addEventListener("change", renderDashboard);
+      document.querySelector("#dashboard-priority-filter").addEventListener("change", renderDashboard);
+      document.querySelector("#dashboard-assigned-filter").addEventListener("change", renderDashboard);
       loadSession();
     </script>
   </body>
