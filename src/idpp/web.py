@@ -220,6 +220,10 @@ APP_HTML = """<!doctype html>
       .case-context-item:last-of-type { border-bottom: 0; padding-bottom: 0; }
       .case-context-label { color: var(--color-text-muted); display: block; font-size: .75rem; margin-bottom: var(--space-1); }
       .case-context-value { display: block; overflow-wrap: anywhere; }
+      .document-preview { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-sm); margin-top: var(--space-4); overflow: hidden; }
+      .document-preview h4 { background: var(--color-surface-muted); border-bottom: 1px solid var(--color-border); font-size: .875rem; margin: 0; padding: var(--space-3); }
+      .document-preview img, .document-preview iframe { border: 0; display: block; min-height: 20rem; width: 100%; }
+      .document-preview img { height: auto; min-height: 0; object-fit: contain; }
       .case-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-4); }
       .case-actions .secondary { background: transparent; border-color: var(--color-border-strong); color: var(--color-text); }
       .case-actions .secondary:hover { background: var(--color-surface); border-color: var(--color-primary); color: var(--color-primary); }
@@ -779,6 +783,12 @@ APP_HTML = """<!doctype html>
               <div class="case-context-item"><span class="case-context-label">Case status</span><span class="case-context-value">${escapeHtml(formatStateLabel(currentCase.status))}</span></div>
               <div class="case-context-item"><span class="case-context-label">Priority</span><span class="case-context-value">${escapeHtml(formatStateLabel(currentCase.priority))}</span></div>
               <div class="case-context-item"><span class="case-context-label">Created</span><span class="case-context-value">${escapeHtml(formatDate(currentCase.created_at))}</span></div>
+              <div class="document-preview">
+                <h4>Original document</h4>
+                ${["image/jpeg", "image/png"].includes(currentCase.document?.mime_type)
+                  ? `<img src="/documents/${encodeURIComponent(currentCase.document.document_id)}/content" alt="${escapeHtml(currentCase.document.original_filename || "Original document")}">`
+                  : `<iframe src="/documents/${encodeURIComponent(currentCase.document?.document_id || "")}/content" title="Original document preview"></iframe>`}
+              </div>
               ${["resolved", "cancelled"].includes(currentCase.status) ? "" : `<div class="case-actions"><button id="assign-case" type="button">Assign to me</button><button id="cancel-case" class="secondary" type="button">Cancel case</button></div>`}
             </aside>`
           : "";

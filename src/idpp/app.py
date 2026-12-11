@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import secrets
 from datetime import UTC, datetime, timedelta
-from typing import Annotated
+from typing import Annotated, BinaryIO
 from uuid import UUID
 
 from fastapi import (
@@ -17,7 +17,7 @@ from fastapi import (
     UploadFile,
     status,
 )
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
@@ -583,6 +583,36 @@ def create_app(
     ) -> list[dict[str, object]]:
         return list_processed_documents(db, limit=limit, offset=offset)
 
+    @app.get("/documents/{document_id}/content")
+    def get_document_content(
+        document_id: UUID,
+        actor: CurrentActor,
+        request: Request,
+        db: DbSession,
+    ) -> StreamingResponse:
+        document = db.get(Document, document_id)
+        if document is None or (
+            actor.role is UserRole.SUBMITTER and document.uploaded_by_user_id != actor.user_id
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Document not found.",
+            )
+        try:
+            source = request.app.state.document_storage.open(document.storage_key)
+        except (FileNotFoundError, OSError, ValueError):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Document content is unavailable.",
+            ) from None
+        filename = (document.original_filename or "document").replace('"', "")
+        filename = filename.replace("\r", "").replace("\n", "")
+        return StreamingResponse(
+            _stream_document(source),
+            media_type=document.mime_type,
+            headers={"Content-Disposition": f'inline; filename="{filename}"'},
+        )
+
     @app.get("/intake-attempts")
     def list_intake_attempts(
         actor: CurrentActor,
@@ -830,3 +860,11 @@ def _public_user(user: User | AuthenticatedActor) -> dict[str, object]:
         "role": user.role.value,
         "is_active": user.is_active if isinstance(user, User) else True,
     }
+
+
+def _stream_document(source: BinaryIO):
+    try:
+        while chunk := source.read(64 * 1024):
+            yield chunk
+    finally:
+        source.close()
