@@ -320,8 +320,9 @@ APP_HTML = """<!doctype html>
         <div class="brand"><span class="brand-mark">ID</span><span class="brand-name">IDPP</span></div>
         <p class="sidebar-label">Backoffice</p>
         <nav class="sidebar-nav" aria-label="Sections">
-          <a class="sidebar-item active" data-roles="reviewer,admin" href="#workspace" aria-current="page"><span class="sidebar-item-marker"></span>Review queue</a>
-          <a class="sidebar-item" data-roles="reviewer,admin" href="#workspace"><span class="sidebar-item-marker"></span>Documents</a>
+          <a class="sidebar-item active" data-roles="submitter,reviewer,admin" href="#dashboard" aria-current="page"><span class="sidebar-item-marker"></span>Dashboard</a>
+          <a class="sidebar-item" data-roles="reviewer,admin" href="#workspace"><span class="sidebar-item-marker"></span>Review queue</a>
+          <a class="sidebar-item" data-roles="reviewer,admin" href="#dashboard-documents-title"><span class="sidebar-item-marker"></span>Documents</a>
           <a class="sidebar-item" data-roles="submitter,reviewer,admin" href="#workspace"><span class="sidebar-item-marker"></span>Upload</a>
           <a class="sidebar-item" data-roles="admin" href="#workspace"><span class="sidebar-item-marker"></span>Users</a>
         </nav>
