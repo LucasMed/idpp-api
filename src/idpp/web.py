@@ -239,6 +239,14 @@ APP_HTML = """<!doctype html>
       .field-value-content { display: block; overflow-wrap: anywhere; }
       .field-evidence, .field-reason { color: var(--color-text-muted); font-size: .8125rem; margin: var(--space-3) 0 0; }
       .field-correction { font-size: .875rem; margin-bottom: 0; }
+      .history-panel { box-shadow: none; margin: var(--space-5) 0 0; }
+      .verification-grid { display: grid; gap: var(--space-2); grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .verification-item { background: var(--color-surface-muted); border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: var(--space-3); }
+      .verification-item strong { display: block; font-size: .875rem; margin-top: var(--space-1); }
+      .history-list { list-style: none; margin: var(--space-3) 0 0; padding: 0; }
+      .history-list li { border-bottom: 1px solid var(--color-border); padding: var(--space-2) 0; }
+      .history-list li:last-child { border-bottom: 0; }
+      .history-list small { color: var(--color-text-muted); display: block; margin-top: var(--space-1); }
       .upload-dropzone { background: var(--color-surface-muted); border: 1px dashed var(--color-border-strong); border-radius: var(--radius-sm); padding: var(--space-5); text-align: center; }
       .upload-dropzone.is-dragging, .upload-dropzone:focus-within { background: var(--color-primary-soft); border-color: var(--color-primary); box-shadow: var(--focus-ring); }
       .upload-dropzone strong { display: block; }
@@ -339,6 +347,7 @@ APP_HTML = """<!doctype html>
         .metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         .dashboard-grid { grid-template-columns: 1fr; }
         .review-layout { grid-template-columns: 1fr; }
+        .verification-grid { grid-template-columns: 1fr; }
         .queue-item { align-items: flex-start; flex-direction: column; }
       }
       .review-note {
@@ -623,6 +632,13 @@ APP_HTML = """<!doctype html>
         message("Loading review case…", "loading");
         try {
           const detail = await api(`/review-cases/${encodeURIComponent(caseId)}`);
+          if (detail.current_run?.processing_run_id) {
+            try {
+              detail.verification = await api(`/processing-runs/${encodeURIComponent(detail.current_run.processing_run_id)}/verification`);
+            } catch (error) {
+              detail.verification = null;
+            }
+          }
           currentCase = detail;
           reviewCaseDetails.set(caseId, detail);
           if (detail.current_run?.processing_run_id) {
@@ -809,6 +825,7 @@ APP_HTML = """<!doctype html>
       let pendingCorrections = [];
       let currentRun = null;
       let currentCase = null;
+      const verificationLabel = (value) => value === true ? "Verified" : value === false ? "Needs attention" : "Unavailable";
       const bindCaseActions = () => {
         const assignButton = document.querySelector("#assign-case");
         const cancelButton = document.querySelector("#cancel-case");
@@ -876,6 +893,27 @@ APP_HTML = """<!doctype html>
           : "";
         const layoutStart = currentCase ? `<div class="review-layout">${caseContext}<div class="run-review">` : `<div class="run-review">`;
         const layoutEnd = currentCase ? "</div></div>" : "</div>";
+        const historyMarkup = currentCase
+          ? `<section class="history-panel" aria-labelledby="history-title">
+              <h3 id="history-title">Traceability</h3>
+              <div class="verification-grid">
+                <div class="verification-item"><span class="case-context-label">Extraction snapshot</span><strong>${escapeHtml(verificationLabel(currentCase.verification?.extraction_verified))}</strong></div>
+                <div class="verification-item"><span class="case-context-label">Validation snapshot</span><strong>${escapeHtml(verificationLabel(currentCase.verification?.validation_verified))}</strong></div>
+                <div class="verification-item"><span class="case-context-label">Manifest snapshot</span><strong>${escapeHtml(verificationLabel(currentCase.verification?.manifest_verified))}</strong></div>
+              </div>
+              <h4>Processing history</h4>
+              ${(currentCase.run_history || []).length
+                ? `<ul class="history-list">${currentCase.run_history.map((item) => `<li><strong>Run ${escapeHtml(String(item.run_number))} · ${escapeHtml(formatStateLabel(item.kind))}</strong><small>${escapeHtml(formatStateLabel(item.status))} · ${escapeHtml(formatDate(item.created_at))}</small></li>`).join("")}</ul>`
+                : dashboardEmpty("No processing history available.")}
+              <h4>Corrections</h4>
+              ${(currentCase.corrections || []).length
+                ? `<ul class="history-list">${currentCase.corrections.map((item) => `<li><strong>${escapeHtml(formatStateLabel(item.field))}</strong><small>${escapeHtml(item.detected_value || "Not available")} → ${escapeHtml(item.corrected_value || "Not available")} · ${escapeHtml(item.corrected_by_username || "Unknown reviewer")} · ${escapeHtml(formatDate(item.corrected_at))}</small></li>`).join("")}</ul>`
+                : dashboardEmpty("No corrections recorded.")}
+              ${(currentCase.issues || []).length
+                ? `<h4>Issues</h4><ul class="history-list">${currentCase.issues.map((item) => `<li><strong>${escapeHtml(formatStateLabel(item.severity))} · ${escapeHtml(formatStateLabel(item.code))}</strong><small>${escapeHtml(item.message || "No additional details")}</small></li>`).join("")}</ul>`
+                : ""}
+            </section>`
+          : "";
         document.querySelector("#result").hidden = false;
         document.querySelector("#result").innerHTML = `
           ${layoutStart}
@@ -891,7 +929,7 @@ APP_HTML = """<!doctype html>
             <div class="summary-item"><span>Validation outcome</span><strong>${escapeHtml(formatStateLabel(run.validation.outcome))}</strong></div>
           </div>
           <p class="review-note">${escapeHtml(run.validation.reason_code || "No review reason")}</p>
-          ${fieldsMarkup}${layoutEnd}`;
+          ${fieldsMarkup}${historyMarkup}${layoutEnd}`;
         bindCaseActions();
         if (!fieldRows) return;
         document.querySelector("#save-correction").addEventListener("click", async () => {
