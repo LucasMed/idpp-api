@@ -6,7 +6,7 @@ This application lives in `apps/api` within the IDPP monorepo. Unless noted
 otherwise, run the commands below from the monorepo root so the root `.env` and
 workspace Docker Compose files are found.
 
-> **Current status:** The first vertical delivers local accounts, role-based access, private document intake, per-run page-text extraction with OCR evidence, an Ollama-backed structured-extraction path, and a minimal browser review workflow. Extractions are validated deterministically per field, persisted as versioned field/validation rows, and exposed through review, correction, and hash-verification endpoints. The backoffice domain adds submitter/reviewer/admin roles with read access to intake attempts, processing issues, and review cases. The bounded local evaluation completes all three included cases with schema-valid results; it is not a production-accuracy claim.
+> **Current status:** The first vertical delivers local accounts, role-based access, private document intake, per-run page-text extraction with OCR evidence, an Ollama-backed structured-extraction path, and a standalone React backoffice. Extractions are validated deterministically per field, persisted as versioned field/validation rows, and exposed through review, correction, and hash-verification endpoints. The backoffice domain adds submitter/reviewer/admin roles with read access to intake attempts, processing issues, and review cases. The bounded local evaluation completes all three included cases with schema-valid results; it is not a production-accuracy claim.
 
 ## What is implemented
 
@@ -18,7 +18,7 @@ workspace Docker Compose files are found.
 - Pydantic-validated invoice-header and totals proposals through local Ollama using `qwen3.5:4b`.
 - PostgreSQL records for users, sessions, audit events, documents, processing runs, extracted pages, and evidence fragments.
 - Alembic schema migrations and Docker Compose development/test database configurations.
-- Minimal browser workflow for login, invoice upload, processing status, correction preview, and confirmation.
+- Standalone React + TypeScript + Vite backoffice in [`../backoffice/`](../backoffice/) for login, invoice intake, case review, corrections, verification, audit history, and user management.
 - Backoffice read endpoints for intake attempts, processing issues, and the reviewer case queue.
 - Deterministic recovery of unambiguous fields and taxes from explicitly labeled extracted text, without overriding provider proposals.
 

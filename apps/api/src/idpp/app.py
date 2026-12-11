@@ -17,7 +17,7 @@ from fastapi import (
     UploadFile,
     status,
 )
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
@@ -105,7 +105,6 @@ from idpp.validation_store import (
     verify_manifest,
     verify_validation_snapshot,
 )
-from idpp.web import APP_HTML
 
 
 def create_app(
@@ -123,10 +122,6 @@ def create_app(
     app.state.document_storage = LocalFilesystemDocumentStore(app_settings.storage_root)
     app.state.document_extractor = document_extractor or DocumentExtractor()
     app.state.invoice_extractor = invoice_extractor or build_invoice_extractor(app_settings)
-
-    @app.get("/", response_class=HTMLResponse)
-    def invoice_review_page() -> HTMLResponse:
-        return HTMLResponse(APP_HTML)
 
     @app.get("/healthz")
     def health() -> dict[str, str]:

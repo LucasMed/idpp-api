@@ -1,12 +1,12 @@
 # IDPP
 
 IDPP is a monorepo for invoice document processing. Applications live under
-`apps/`; the API is the first application migrated into the workspace.
+`apps/`; the API and operations backoffice are implemented in the workspace.
 
 | Application | Path | Status |
 |---|---|---|
 | API | [`apps/api/`](apps/api/) | Implemented |
-| Backoffice | `apps/backoffice/` | Planned |
+| Backoffice | [`apps/backoffice/`](apps/backoffice/) | Implemented |
 | Client portal | `apps/client-portal/` | Planned |
 | Mobile | `apps/mobile/` | Planned |
 
@@ -27,6 +27,17 @@ docker compose up -d --wait db
 .venv/bin/python -m idpp.bootstrap_admin
 .venv/bin/uvicorn idpp.app:create_app --factory --reload
 ```
+
+In a second terminal, start the backoffice development server:
+
+```sh
+cd apps/backoffice
+npm ci
+npm run dev
+```
+
+The Vite server proxies authenticated API requests to `http://127.0.0.1:8000`
+so the backoffice and API share an origin during development.
 
 See the API guide for environment configuration and prerequisites, including
 PostgreSQL, Tesseract, and Ollama.

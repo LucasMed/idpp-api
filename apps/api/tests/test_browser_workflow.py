@@ -12,19 +12,13 @@ from .conftest import create_test_user, csrf_headers, login
 FIXTURE = Path(__file__).parent / "fixtures/documents/synthetic-invoice.pdf"
 
 
-def test_browser_page_exposes_invoice_workflow(client: TestClient) -> None:
+def test_api_does_not_serve_the_backoffice(client: TestClient) -> None:
     response = client.get("/")
 
-    assert response.status_code == 200
-    assert 'id="login-form"' in response.text
-    assert 'id="upload-form"' in response.text
-    assert 'id="status-form"' in response.text
-    assert "Save corrections" in response.text
-    assert "Confirm corrections" in response.text
-    assert "Future date" in response.text
+    assert response.status_code == 404
 
 
-def test_authenticated_browser_workflow_can_load_and_correct_run(
+def test_authenticated_api_workflow_can_load_and_correct_run(
     client: TestClient,
     engine: Engine,
 ) -> None:
