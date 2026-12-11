@@ -49,6 +49,7 @@ APP_HTML = """<!doctype html>
         font: var(--font-size-base) / var(--line-height-base) var(--font-family);
         margin: 0;
         min-width: 20rem;
+        overflow-x: hidden;
       }
       .app-layout { display: grid; grid-template-columns: 1fr; min-height: 100vh; }
       .app-sidebar {
@@ -166,7 +167,7 @@ APP_HTML = """<!doctype html>
       form p, section p { color: var(--color-text-muted); margin: 0 0 var(--space-4); }
       form h3, section h3 { font-size: 1rem; margin: 0 0 var(--space-3); }
       label { color: var(--color-text); display: block; font-weight: 600; margin: var(--space-4) 0; }
-      input, button { font: inherit; }
+      input, button, select { font: inherit; min-height: 2.75rem; }
       input {
         background: var(--color-surface);
         border: 1px solid var(--color-border-strong);
@@ -344,9 +345,20 @@ APP_HTML = """<!doctype html>
       .queue-item-content small { color: var(--color-text-muted); display: block; margin-top: var(--space-1); }
       .queue-item .status-badge { display: inline-block; margin-top: var(--space-2); }
       @media (max-width: 52rem) {
+        body.authenticated .app-layout { grid-template-columns: 1fr; }
+        body.authenticated .app-sidebar { border-bottom: 1px solid rgb(255 255 255 / 12%); padding: var(--space-3) var(--space-4); }
+        body.authenticated .brand { margin-bottom: var(--space-3); }
+        body.authenticated .sidebar-nav { grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); }
+        body.authenticated .sidebar-note { display: none; }
+        .app-header { padding: var(--space-4); }
+        .app-header-inner { flex-direction: column; gap: var(--space-3); }
+        .header-user { justify-content: space-between; width: 100%; }
+        .user-identity { text-align: left; }
+        .app-shell { padding: var(--space-4); }
         .metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         .dashboard-grid { grid-template-columns: 1fr; }
         .review-layout { grid-template-columns: 1fr; }
+        .result-summary, .field-values { grid-template-columns: 1fr; }
         .verification-grid { grid-template-columns: 1fr; }
         .queue-item { align-items: flex-start; flex-direction: column; }
       }
@@ -411,7 +423,7 @@ APP_HTML = """<!doctype html>
           </div>
         </header>
         <main class="app-shell">
-      <p id="message" class="message" role="status"></p>
+          <p id="message" class="message" role="status" aria-live="polite"></p>
     <form id="login-form" class="login-card" aria-labelledby="login-title">
       <div class="login-brand">
         <span class="brand-mark">ID</span>
@@ -422,7 +434,7 @@ APP_HTML = """<!doctype html>
       <label>Password <input name="password" type="password" required autocomplete="current-password"></label>
       <button type="submit">Sign in</button>
     </form>
-    <p id="session-loading" class="session-loading" role="status" hidden>Checking your session…</p>
+    <p id="session-loading" class="session-loading" role="status" aria-live="polite" hidden>Checking your session…</p>
     <section id="workspace" aria-labelledby="workspace-title" hidden>
       <h2 id="workspace-title">Process invoice</h2>
       <p>Upload an invoice or load an existing processing run to review its extracted fields.</p>
@@ -516,7 +528,7 @@ APP_HTML = """<!doctype html>
         <div id="upload-dropzone" class="upload-dropzone" role="button" tabindex="0" aria-controls="invoice-file">
           <strong>Drop an invoice here</strong>
           <p>or choose a PDF, JPEG, or PNG file</p>
-          <input id="invoice-file" name="file" type="file" accept=".pdf,.jpg,.jpeg,.png" required>
+          <input id="invoice-file" name="file" type="file" accept=".pdf,.jpg,.jpeg,.png" aria-label="Invoice file" required>
           <span id="upload-file-name" class="upload-file-name">No file selected</span>
         </div>
         <button type="submit">Upload and process</button>
