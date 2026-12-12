@@ -30,7 +30,7 @@ S15: "creo que es mejor que al momento de crear al usuario se cree la contraseñ
 - [x] T3: Implement lifecycle endpoints and audit events. Linked S2-S11.
 - [x] T4: Update UI and docs. Linked S13.
 - [x] T5: Run focused and full verification. Linked S1-S13.
-- [ ] T6: Enforce temporary-password change on first login, generate/display/copy valid temporary passwords, and require reauthentication after password change. Linked S8, S14-S15. Reopened for the user's generated-password requirement.
+- [x] T6: Enforce temporary-password change on first login, generate/display/copy valid temporary passwords, and require reauthentication after password change. Linked S8, S14-S15. Commit `8aa9a5d`.
 
 ## Log
 
@@ -48,3 +48,4 @@ L13 (2026-12-12): Reopened T6; temporary passwords for new reviewer/submitter ac
 L14 (2026-12-12): L13 supersedes L8's prior decision that the admin defines temporary passwords during account creation.
 L15 (2026-12-12): RED reproduced: new reviewer/submitter creation without a password returned 422, and an explicitly supplied five-character temporary password was accepted. GREEN: all 197 API tests passed; Ruff, backoffice typecheck/lint/build, Postman JSON parsing, and Pylance syntax checks passed.
 L16 (2026-12-12): Independent verification passed S8, S14, S15 and repeated all probes; it found no blockers or warnings.
+L17 (2026-12-12): T6 completed and committed as `8aa9a5d`.
