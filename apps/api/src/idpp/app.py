@@ -66,6 +66,7 @@ from idpp.models import (
 )
 from idpp.provider_factory import build_invoice_extractor
 from idpp.schemas import (
+    AdminUserCreateInput,
     InvoiceCorrectionInput,
     InvoiceCorrectionsInput,
     LoginInput,
@@ -576,13 +577,33 @@ def create_app(
 
     @app.post("/admin/users", status_code=status.HTTP_201_CREATED)
     def create_account(
-        payload: UserCreateInput,
+        payload: AdminUserCreateInput,
         actor: AdminActor,
         _csrf: Annotated[None, Depends(require_csrf)],
         db: DbSession,
     ) -> dict[str, object]:
+        temporary_password = None
+        if payload.role is UserRole.ADMIN:
+            if payload.password is None:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Administrator accounts require a password.",
+                )
+            password = payload.password
+        else:
+            temporary_password = payload.password or secrets.token_urlsafe(18)
+            password = temporary_password
+
         try:
-            user = create_user(db, data=payload, actor=actor)
+            user = create_user(
+                db,
+                data=UserCreateInput(
+                    username=payload.username,
+                    password=password,
+                    role=payload.role,
+                ),
+                actor=actor,
+            )
         except UsernameAlreadyExists as error:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -593,7 +614,10 @@ def create_app(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=str(error),
             ) from error
-        return _public_user(user)
+        response = _public_user(user)
+        if temporary_password is not None:
+            response["temporary_password"] = temporary_password
+        return response
 
     @app.patch("/admin/users/{user_id}")
     def modify_account(

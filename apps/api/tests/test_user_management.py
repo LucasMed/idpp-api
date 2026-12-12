@@ -114,18 +114,35 @@ def test_new_accounts_require_temporary_password_change_by_role(
     must_change_password: bool,
 ) -> None:
     login(client, "admin")
+    payload = {
+        "username": f"first-{role.value}",
+        "role": role.value,
+    }
+    if role is UserRole.ADMIN:
+        payload["password"] = "administrator password 123"
+
     response = client.post(
         "/admin/users",
-        json={
-            "username": f"first-{role.value}",
-            "password": "temporary password 123",
-            "role": role.value,
-        },
+        json=payload,
         headers=csrf_headers(client),
     )
 
     assert response.status_code == 201
     assert response.json()["must_change_password"] is must_change_password
+    if must_change_password:
+        temporary_password = response.json()["temporary_password"]
+        assert isinstance(temporary_password, str)
+        assert len(temporary_password) >= 12
+    else:
+        temporary_password = payload["password"]
+        assert "temporary_password" not in response.json()
+
+    listed_user = next(
+        user
+        for user in client.get("/admin/users").json()
+        if user["id"] == response.json()["id"]
+    )
+    assert "temporary_password" not in listed_user
 
     user_client = TestClient(client.app, base_url="https://testserver")
     login_csrf = user_client.get("/auth/login-csrf")
@@ -133,17 +150,61 @@ def test_new_accounts_require_temporary_password_change_by_role(
         "/auth/login",
         json={
             "username": f"first-{role.value}",
-            "password": "temporary password 123",
+            "password": temporary_password,
         },
         headers={"X-CSRF-Token": login_csrf.json()["csrf_token"]},
     )
 
     assert login_response.status_code == 200
     assert login_response.json()["user"]["must_change_password"] is must_change_password
+    assert "temporary_password" not in login_response.json()["user"]
     assert user_client.get("/intake-attempts").status_code == (
         403 if must_change_password else 200
     )
+    if must_change_password:
+        change = user_client.post(
+            "/auth/change-password",
+            json={
+                "current_password": temporary_password,
+                "new_password": "new sufficiently strong password",
+            },
+            headers=csrf_headers(user_client),
+        )
+        assert change.status_code == 204
     user_client.close()
+
+
+def test_short_explicit_temporary_password_is_rejected(
+    client: TestClient,
+    admin_user: User,
+) -> None:
+    login(client, "admin")
+    response = client.post(
+        "/admin/users",
+        json={
+            "username": "short-temporary-password",
+            "password": "short",
+            "role": "reviewer",
+        },
+        headers=csrf_headers(client),
+    )
+
+    assert response.status_code == 422
+    assert "12 characters" in str(response.json()["detail"])
+
+
+def test_admin_account_creation_still_requires_a_password(
+    client: TestClient,
+    admin_user: User,
+) -> None:
+    login(client, "admin")
+    response = client.post(
+        "/admin/users",
+        json={"username": "admin-without-password", "role": "admin"},
+        headers=csrf_headers(client),
+    )
+
+    assert response.status_code == 422
 
 
 def test_concurrent_admin_demotion_never_removes_last_admin(engine) -> None:

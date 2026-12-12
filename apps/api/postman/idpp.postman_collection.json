@@ -349,7 +349,7 @@
                     "response": []
                 },
                 {
-                    "name": "Create user (save target id)",
+                    "name": "Create reviewer/submitter (generated temporary password)",
                     "event": [
                         {
                             "listen": "test",
@@ -362,6 +362,12 @@
                                     "if (pm.response.code === 201) {",
                                     "  var body = pm.response.json();",
                                     "  if (body.id) pm.collectionVariables.set('target_user_id', body.id);",
+                                    "  if (body.role === 'reviewer' || body.role === 'submitter') {",
+                                    "    pm.test('temporary password returned and valid', function () {",
+                                    "      pm.expect(body.temporary_password).to.be.a('string');",
+                                    "      pm.expect(body.temporary_password.length).to.be.at.least(12);",
+                                    "    });",
+                                    "  }",
                                     "  pm.test('target user id captured', function () {",
                                     "    pm.expect(!!pm.collectionVariables.get('target_user_id')).to.be.true;",
                                     "  });",
@@ -392,7 +398,7 @@
                         ],
                         "body": {
                             "mode": "raw",
-                            "raw": "{\n  \"username\": \"{{new_username}}\",\n  \"password\": \"{{new_password}}\",\n  \"role\": \"{{new_role}}\"\n}",
+                            "raw": "{\n  \"username\": \"{{new_username}}\",\n  \"role\": \"{{new_role}}\"\n}",
                             "options": {
                                 "raw": {
                                     "language": "json"
@@ -1242,11 +1248,6 @@
         {
             "key": "new_username",
             "value": "REPLACE_WITH_NEW_USERNAME",
-            "type": "string"
-        },
-        {
-            "key": "new_password",
-            "value": "REPLACE_WITH_NEW_PASSWORD",
             "type": "string"
         },
         {

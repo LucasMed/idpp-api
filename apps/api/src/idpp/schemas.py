@@ -25,6 +25,24 @@ class UserCreateInput(StrictInput):
     role: UserRole
 
 
+class AdminUserCreateInput(StrictInput):
+    username: str = Field(min_length=1, max_length=120)
+    password: str | None = Field(default=None, min_length=1, max_length=1024)
+    role: UserRole
+
+    @model_validator(mode="after")
+    def validate_password_for_role(self) -> AdminUserCreateInput:
+        if self.role is UserRole.ADMIN and self.password is None:
+            raise ValueError("Administrator accounts require a password.")
+        if (
+            self.role is not UserRole.ADMIN
+            and self.password is not None
+            and len(self.password) < 12
+        ):
+            raise ValueError("Temporary passwords must contain at least 12 characters.")
+        return self
+
+
 class UserUpdateInput(StrictInput):
     username: str | None = Field(default=None, min_length=1, max_length=120)
     role: UserRole | None = None

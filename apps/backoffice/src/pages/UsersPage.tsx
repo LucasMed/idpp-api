@@ -3,11 +3,16 @@ import { apiGet, apiPatch, apiPost, errorMessage } from '../api'
 import StatusBadge from '../components/StatusBadge'
 import type { User, UserRole } from '../types'
 
+type CreatedUserResponse = User & { temporary_password?: string }
+type CreatedTemporaryPassword = { username: string; password: string }
+
 export default function UsersPage() {
   const [users, setUsers] = useState<User[]>([])
   const [draftNames, setDraftNames] = useState<Record<string, string>>({})
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
+  const [createdTemporaryPassword, setCreatedTemporaryPassword] =
+    useState<CreatedTemporaryPassword | null>(null)
   const [role, setRole] = useState<UserRole>('reviewer')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -40,17 +45,39 @@ export default function UsersPage() {
     event.preventDefault()
     setError('')
     setNotice('')
+    setCreatedTemporaryPassword(null)
     setSaving(true)
     try {
-      await apiPost<User>('/admin/users', { username, password, role })
+      const payload =
+        role === 'admin' ? { username, password, role } : { username, role }
+      const created = await apiPost<CreatedUserResponse>('/admin/users', payload)
       setUsername('')
       setPassword('')
-      setNotice('Account created.')
+      if (created.temporary_password) {
+        setCreatedTemporaryPassword({
+          username: created.username,
+          password: created.temporary_password,
+        })
+        setNotice('Account created. Copy the temporary password before sharing it.')
+      } else {
+        setNotice('Account created.')
+      }
       await loadUsers()
     } catch (saveError) {
       setError(errorMessage(saveError))
     } finally {
       setSaving(false)
+    }
+  }
+
+  async function copyTemporaryPassword() {
+    if (!createdTemporaryPassword) return
+    setError('')
+    try {
+      await navigator.clipboard.writeText(createdTemporaryPassword.password)
+      setNotice(`Temporary password copied for ${createdTemporaryPassword.username}.`)
+    } catch (copyError) {
+      setError(errorMessage(copyError))
     }
   }
 
@@ -126,13 +153,27 @@ export default function UsersPage() {
             <span>Username</span>
             <input autoComplete="username" maxLength={120} onChange={(event) => setUsername(event.target.value)} required value={username} />
           </label>
-          <label>
-            <span>{role === 'admin' ? 'Password' : 'Temporary password'}</span>
-            <input autoComplete="new-password" maxLength={1024} onChange={(event) => setPassword(event.target.value)} required type="password" value={password} />
-          </label>
+          {role === 'admin' ? (
+            <label>
+              <span>Password</span>
+              <input autoComplete="new-password" maxLength={1024} onChange={(event) => setPassword(event.target.value)} required type="password" value={password} />
+            </label>
+          ) : (
+            <div>
+              <p className="eyebrow">TEMPORARY PASSWORD</p>
+              <p className="muted">A password will be generated and shown once after account creation.</p>
+            </div>
+          )}
           <label>
             <span>Role</span>
-            <select onChange={(event) => setRole(event.target.value as UserRole)} value={role}>
+            <select
+              onChange={(event) => {
+                const nextRole = event.target.value as UserRole
+                setRole(nextRole)
+                if (nextRole !== 'admin') setPassword('')
+              }}
+              value={role}
+            >
               <option value="reviewer">Reviewer</option>
               <option value="submitter">Submitter</option>
               <option value="admin">Administrator</option>
@@ -143,6 +184,26 @@ export default function UsersPage() {
           </button>
         </form>
       </section>
+
+      {createdTemporaryPassword && (
+        <section className="panel" aria-live="polite">
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">ONE-TIME CREDENTIAL</p>
+              <h2>Temporary password for {createdTemporaryPassword.username}</h2>
+            </div>
+            <button
+              className="button button-secondary"
+              onClick={() => void copyTemporaryPassword()}
+              type="button"
+            >
+              Copy password
+            </button>
+          </div>
+          <p className="muted">Copy and share it securely. It will not appear here again after leaving this page.</p>
+          <code>{createdTemporaryPassword.password}</code>
+        </section>
+      )}
 
       <section className="panel">
         <div className="section-heading">
