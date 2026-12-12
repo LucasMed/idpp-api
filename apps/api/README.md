@@ -129,6 +129,7 @@ See [`../../.env.example`](../../.env.example) for the workspace's local-develop
 | `GET` | `/processing-runs/{id}` | Authenticated | Returns the current processing status, validation fields, correction version, and canonical hashes. |
 | `GET` | `/processing-runs/{id}/verification` | Authenticated | Recomputes extraction, validation, and manifest digests and reports whether each snapshot matches. |
 | `GET` | `/admin/users` | Administrator | Lists user accounts. |
+| `GET` | `/admin/audit-events` | Administrator | Lists audit events newest first. Supports `actor_user_id`, `target_type`, `target_id`, `action`, inclusive `from`/`to` ISO-8601 date filters, `limit` (1-100), and `offset`. |
 | `POST` | `/admin/users` | Administrator | Creates a user account. |
 | `PATCH` | `/admin/users/{id}` | Administrator | Updates a user's account, role, or active status. |
 | `GET` | `/intake-attempts` | Authenticated | Lists upload attempts. Submitters see only their own; reviewers and administrators see all. Optional `status` filter and `limit`. |

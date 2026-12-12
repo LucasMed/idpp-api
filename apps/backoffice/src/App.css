@@ -156,6 +156,12 @@ input:disabled, select:disabled { color: #8c989e; background: #f4f6f7; }
 .create-user-form { display: grid; grid-template-columns: 1fr 1.2fr 1fr auto; gap: 12px; align-items: end; margin-top: 17px; }
 .create-user-form label span { font-size: .72rem; }
 .user-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+.audit-filter-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: end; }
+.audit-filter-grid label { display: grid; gap: 6px; color: #566873; font-size: .76rem; font-weight: 600; }
+.audit-filter-actions { display: flex; gap: 8px; }
+.audit-target-id { display: block; max-width: 180px; margin-top: 4px; overflow: hidden; color: #829098; font: .68rem ui-monospace, monospace; text-overflow: ellipsis; }
+.audit-details { display: block; max-width: 300px; max-height: 72px; overflow: auto; color: #52646e; font-size: .68rem; white-space: pre-wrap; }
+.audit-pagination { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
 .login-screen { display: grid; min-height: 100vh; grid-template-columns: minmax(360px, 1fr) minmax(280px, .85fr); background: #fff; }
 .login-card { display: grid; width: min(420px, 100%); align-content: center; justify-self: center; padding: 50px 35px; }
 .login-brand { margin: 0 0 70px -8px; }
@@ -183,6 +189,7 @@ input:disabled, select:disabled { color: #8c989e; background: #f4f6f7; }
   .topbar { padding: 0 22px; }
   .case-layout { grid-template-columns: minmax(0, 1fr) 280px; gap: 14px; }
   .create-user-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .audit-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (max-width: 760px) {
@@ -222,6 +229,7 @@ input:disabled, select:disabled { color: #8c989e; background: #f4f6f7; }
   .pdf-preview { height: min(65vh, 500px); }
   .field-list { grid-template-columns: 1fr; }
   .create-user-form { grid-template-columns: 1fr; }
+  .audit-filter-grid { grid-template-columns: 1fr; }
   .login-screen { grid-template-columns: 1fr; }
   .login-card { padding: 30px 24px; }
   .login-brand { margin-bottom: 45px; }
