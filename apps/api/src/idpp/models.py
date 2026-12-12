@@ -9,6 +9,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Column,
     DateTime,
     Enum,
     Float,
@@ -17,13 +18,16 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    Table,
     Text,
     UniqueConstraint,
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PostgreSQLUUID
+from sqlalchemy.engine import Dialect
 from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.types import TypeDecorator
 
 from idpp.db import Base
 
@@ -32,6 +36,36 @@ class UserRole(StrEnum):
     ADMIN = "admin"
     REVIEWER = "reviewer"
     SUBMITTER = "submitter"
+
+
+class UserRoleType(TypeDecorator[UserRole | str]):
+    impl = String(64)
+    cache_ok = True
+
+    def process_bind_param(
+        self,
+        value: UserRole | str | None,
+        dialect: Dialect,
+    ) -> str | None:
+        if value is None:
+            return None
+        return value.value if isinstance(value, UserRole) else value
+
+    def process_result_value(
+        self,
+        value: str | None,
+        dialect: Dialect,
+    ) -> UserRole | str | None:
+        if value is None:
+            return None
+        try:
+            return UserRole(value)
+        except ValueError:
+            return value
+
+
+def role_code(role: UserRole | str) -> str:
+    return role.value if isinstance(role, UserRole) else role
 
 
 class ActorType(StrEnum):
@@ -107,6 +141,69 @@ def enum_values(enum_type: type[StrEnum]) -> list[str]:
     return [member.value for member in enum_type]
 
 
+role_permissions = Table(
+    "role_permissions",
+    Base.metadata,
+    Column(
+        "role_code",
+        String(64),
+        ForeignKey("roles.code", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column(
+        "permission_code",
+        String(80),
+        ForeignKey("permissions.code", ondelete="RESTRICT"),
+        primary_key=True,
+    ),
+)
+
+
+class Role(Base):
+    __tablename__ = "roles"
+    __table_args__ = (
+        CheckConstraint("length(code) BETWEEN 1 AND 64", name="ck_roles_code_length"),
+        UniqueConstraint("name", name="uq_roles_name"),
+    )
+
+    code: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_system: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+    permissions: Mapped[list[Permission]] = relationship(
+        secondary=role_permissions,
+        back_populates="roles",
+        lazy="selectin",
+    )
+    users: Mapped[list[User]] = relationship(back_populates="role_definition")
+
+
+class Permission(Base):
+    __tablename__ = "permissions"
+    __table_args__ = (
+        CheckConstraint("length(code) BETWEEN 1 AND 80", name="ck_permissions_code_length"),
+    )
+
+    code: Mapped[str] = mapped_column(String(80), primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False, unique=True)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    roles: Mapped[list[Role]] = relationship(
+        secondary=role_permissions,
+        back_populates="permissions",
+        lazy="selectin",
+    )
+
+
 USERNAME_UNIQUE_CONSTRAINT = "uq_users_username_normalized"
 
 
@@ -124,17 +221,12 @@ class User(Base):
     username: Mapped[str] = mapped_column(String(120), nullable=False)
     username_normalized: Mapped[str] = mapped_column(String(120), nullable=False)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
-    role: Mapped[UserRole] = mapped_column(
-        Enum(
-            UserRole,
-            name="user_role",
-            native_enum=False,
-            create_constraint=True,
-            values_callable=enum_values,
-            length=32,
-        ),
+    role: Mapped[UserRole | str] = mapped_column(
+        UserRoleType(),
+        ForeignKey("roles.code", ondelete="RESTRICT"),
         nullable=False,
     )
+    role_definition: Mapped[Role] = relationship(back_populates="users")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     must_change_password: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(

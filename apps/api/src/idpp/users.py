@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from idpp.audit import SystemActor, append_audit_event
 from idpp.auth import AuthenticatedActor
-from idpp.models import USERNAME_UNIQUE_CONSTRAINT, AuthSession, User, UserRole
+from idpp.models import USERNAME_UNIQUE_CONSTRAINT, AuthSession, User, UserRole, role_code
 from idpp.schemas import UserCreateInput, UserUpdateInput
 from idpp.security import hash_password
 
@@ -35,7 +35,7 @@ class InitialAdministratorAlreadyExists(Exception):
 class UserSnapshot:
     id: UUID
     username: str
-    role: UserRole
+    role: UserRole | str
     is_active: bool
 
 
@@ -190,7 +190,7 @@ def update_user(
             event_type="user_role_changed",
             target_type="user",
             target_id=user.id,
-            details={"before": before.role.value, "after": after.role.value},
+            details={"before": role_code(before.role), "after": role_code(after.role)},
         )
     if before.is_active != after.is_active:
         event_type = "user_enabled" if after.is_active else "user_disabled"
@@ -218,7 +218,7 @@ def _snapshot_dict(snapshot: UserSnapshot) -> dict[str, str | bool]:
     return {
         "id": str(snapshot.id),
         "username": snapshot.username,
-        "role": snapshot.role.value,
+        "role": role_code(snapshot.role),
         "is_active": snapshot.is_active,
     }
 
