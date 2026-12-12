@@ -58,6 +58,28 @@ class RoleCreateInput(StrictInput):
         return self
 
 
+class RoleUpdateInput(StrictInput):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=1000)
+    permission_codes: list[str] | None = Field(default=None, max_length=18)
+    is_active: bool | None = None
+
+    @model_validator(mode="after")
+    def validate_update(self) -> RoleUpdateInput:
+        if not self.model_fields_set:
+            raise ValueError("At least one role field must be provided.")
+        if any(
+            getattr(self, field) is None
+            for field in self.model_fields_set
+            if field != "description"
+        ):
+            raise ValueError("Provided role fields must not be null.")
+        if self.permission_codes is not None:
+            if len(set(self.permission_codes)) != len(self.permission_codes):
+                raise ValueError("Permission codes must not contain duplicates.")
+        return self
+
+
 class UserUpdateInput(StrictInput):
     username: str | None = Field(default=None, min_length=1, max_length=120)
     role: UserRole | None = None
