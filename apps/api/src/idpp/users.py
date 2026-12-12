@@ -76,6 +76,7 @@ def create_user(
         password_hash=hash_password(data.password),
         role=data.role,
         is_active=True,
+        must_change_password=data.role in {UserRole.REVIEWER, UserRole.SUBMITTER},
     )
     session.add(user)
     _flush_with_username_conflict_translation(session)

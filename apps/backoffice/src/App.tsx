@@ -36,6 +36,7 @@ function App() {
   const [route, setRoute] = useState<Route>(routeFromHash)
   const [authLoading, setAuthLoading] = useState(true)
   const [authError, setAuthError] = useState('')
+  const [authNotice, setAuthNotice] = useState('')
 
   useEffect(() => {
     function syncRoute() {
@@ -99,6 +100,7 @@ function App() {
 
   async function login(username: string, password: string) {
     setAuthError('')
+    setAuthNotice('')
     try {
       const loginCsrf = await apiGet<{ csrf_token: string }>('/auth/login-csrf')
       setCsrfToken(loginCsrf.csrf_token)
@@ -126,11 +128,21 @@ function App() {
     }
   }
 
+  function finishPasswordChange() {
+    setCsrfToken(null)
+    setAuthError('')
+    setAuthNotice('Password changed. Sign in again with your new password.')
+    setUser(null)
+  }
+
   if (authLoading) {
     return <main className="auth-loading"><div className="brand-mark">I</div><p>Loading IDPP…</p></main>
   }
   if (!user) {
-    return <LoginScreen error={authError} onLogin={login} />
+    return <LoginScreen error={authError} notice={authNotice} onLogin={login} />
+  }
+  if (user.must_change_password) {
+    return <PasswordChangeScreen user={user} onChanged={finishPasswordChange} />
   }
 
   const caseId = route.startsWith('case/') ? route.slice('case/'.length) : ''
@@ -231,6 +243,76 @@ function pageTitle(route: Route): string {
   return titles[route] ?? 'IDPP'
 }
 
+function PasswordChangeScreen({
+  user,
+  onChanged,
+}: {
+  user: User
+  onChanged: () => void
+}) {
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setError('')
+    setSaving(true)
+    try {
+      await apiPost<void>('/auth/change-password', {
+        current_password: currentPassword,
+        new_password: newPassword,
+      })
+      onChanged()
+    } catch (changeError) {
+      setError(errorMessage(changeError))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <main className="password-change-screen">
+      <section className="password-change-card">
+        <p className="eyebrow">SECURE ACCOUNT</p>
+        <h1>Change your password</h1>
+        <p className="muted">
+          {user.username}, an administrator requires you to replace your temporary password.
+        </p>
+        {error && <div className="notice notice-error">{error}</div>}
+        <form className="login-form" onSubmit={submit}>
+          <label>
+            <span>Temporary password</span>
+            <input
+              autoComplete="current-password"
+              minLength={12}
+              onChange={(event) => setCurrentPassword(event.target.value)}
+              required
+              type="password"
+              value={currentPassword}
+            />
+          </label>
+          <label>
+            <span>New password</span>
+            <input
+              autoComplete="new-password"
+              minLength={12}
+              onChange={(event) => setNewPassword(event.target.value)}
+              required
+              type="password"
+              value={newPassword}
+            />
+          </label>
+          <button className="button button-primary" disabled={saving} type="submit">
+            {saving ? 'Saving…' : 'Set new password'}
+          </button>
+        </form>
+      </section>
+    </main>
+  )
+}
+
 function DocumentsPage({ openRun }: { openRun: (runId: string) => void }) {
   const [documents, setDocuments] = useState<DocumentSummary[]>([])
   const [error, setError] = useState('')
@@ -307,7 +389,15 @@ function DocumentTable({
   )
 }
 
-function LoginScreen({ error, onLogin }: { error: string; onLogin: (username: string, password: string) => Promise<void> }) {
+function LoginScreen({
+  error,
+  notice,
+  onLogin,
+}: {
+  error: string
+  notice: string
+  onLogin: (username: string, password: string) => Promise<void>
+}) {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -333,6 +423,7 @@ function LoginScreen({ error, onLogin }: { error: string; onLogin: (username: st
           <label><span>Username</span><input autoComplete="username" onChange={(event) => setUsername(event.target.value)} required value={username} /></label>
           <label><span>Password</span><input autoComplete="current-password" onChange={(event) => setPassword(event.target.value)} required type="password" value={password} /></label>
           {error && <div className="notice notice-error" role="alert">{error}</div>}
+          {notice && <div className="notice notice-success" role="status">{notice}</div>}
           <button className="button button-primary button-full" disabled={submitting} type="submit">
             {submitting ? 'Signing in…' : 'Sign in'}
           </button>

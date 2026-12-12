@@ -100,7 +100,7 @@ proxy.
 |---|---|
 | Submitter | Upload documents and review their own intake attempts. |
 | Reviewer | Work the review queue, inspect private documents, make versioned corrections, and verify processing integrity. |
-| Administrator | Reviewer workflows plus user and role management, and the administrative audit log. |
+| Administrator | Reviewer workflows plus user and role management, account session revocation, temporary-password reset, and the administrative audit log. New reviewer/submitter accounts receive a generated password that is shown once and can be copied from the account-creation screen. |
 
 The API enforces authorization. Frontend navigation only reflects the current
 role and is not an authorization boundary.

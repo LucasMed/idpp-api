@@ -5,6 +5,7 @@ export interface User {
   username: string
   role: UserRole
   is_active: boolean
+  must_change_password: boolean
 }
 
 export type InvoiceFieldName =

@@ -18,7 +18,7 @@ from fastapi import (
     status,
 )
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -67,9 +67,12 @@ from idpp.models import (
 )
 from idpp.provider_factory import build_invoice_extractor
 from idpp.schemas import (
+    AdminUserCreateInput,
     InvoiceCorrectionInput,
     InvoiceCorrectionsInput,
     LoginInput,
+    PasswordChangeInput,
+    PasswordResetInput,
     ReviewCaseReopenInput,
     ReviewCaseResolveInput,
     UserCreateInput,
@@ -79,6 +82,7 @@ from idpp.security import (
     csrf_token_for_login,
     csrf_token_for_session,
     dummy_password_hash,
+    hash_password,
     hash_session_token,
     new_session_token,
     verify_password,
@@ -213,8 +217,9 @@ def create_app(
         }
 
     @app.get("/auth/me")
-    def get_current_user(actor: CurrentActor) -> dict[str, object]:
-        return _public_user(actor)
+    def get_current_user(actor: CurrentActor, db: DbSession) -> dict[str, object]:
+        user = db.get(User, actor.user_id)
+        return _public_user(user) if user is not None else _public_user(actor)
 
     @app.post(
         "/documents",
@@ -488,6 +493,58 @@ def create_app(
             "manifest_verified": verify_manifest(db, run.id),
         }
 
+    @app.post("/auth/change-password")
+    def change_password(
+        payload: PasswordChangeInput,
+        request: Request,
+        response: Response,
+        actor: CurrentActor,
+        _csrf: Annotated[None, Depends(require_csrf)],
+        db: DbSession,
+    ) -> Response:
+        user = db.get(User, actor.user_id)
+        if user is None or not verify_password(user.password_hash, payload.current_password):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="The current password is incorrect.",
+            )
+        try:
+            user.password_hash = hash_password(payload.new_password)
+        except ValueError as error:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=str(error),
+            ) from error
+        user.must_change_password = False
+        now = datetime.now(UTC)
+        db.execute(
+            update(AuthSession)
+            .where(
+                AuthSession.user_id == user.id,
+                AuthSession.revoked_at.is_(None),
+            )
+            .values(revoked_at=now)
+        )
+        append_audit_event(
+            db,
+            actor=actor,
+            event_type="user_password_changed",
+            target_type="user",
+            target_id=user.id,
+            details={"must_change_password": False},
+        )
+        db.flush()
+        settings: Settings = request.app.state.settings
+        response.delete_cookie(
+            key=settings.session_cookie_name,
+            path="/",
+            secure=request.url.scheme == "https",
+            httponly=True,
+            samesite=settings.cookie_samesite,
+        )
+        response.status_code = status.HTTP_204_NO_CONTENT
+        return response
+
     @app.post("/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
     def logout(
         request: Request,
@@ -594,13 +651,33 @@ def create_app(
 
     @app.post("/admin/users", status_code=status.HTTP_201_CREATED)
     def create_account(
-        payload: UserCreateInput,
+        payload: AdminUserCreateInput,
         actor: AdminActor,
         _csrf: Annotated[None, Depends(require_csrf)],
         db: DbSession,
     ) -> dict[str, object]:
+        temporary_password = None
+        if payload.role is UserRole.ADMIN:
+            if payload.password is None:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Administrator accounts require a password.",
+                )
+            password = payload.password
+        else:
+            temporary_password = payload.password or secrets.token_urlsafe(18)
+            password = temporary_password
+
         try:
-            user = create_user(db, data=payload, actor=actor)
+            user = create_user(
+                db,
+                data=UserCreateInput(
+                    username=payload.username,
+                    password=password,
+                    role=payload.role,
+                ),
+                actor=actor,
+            )
         except UsernameAlreadyExists as error:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -611,7 +688,10 @@ def create_app(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=str(error),
             ) from error
-        return _public_user(user)
+        response = _public_user(user)
+        if temporary_password is not None:
+            response["temporary_password"] = temporary_password
+        return response
 
     @app.patch("/admin/users/{user_id}")
     def modify_account(
@@ -643,6 +723,81 @@ def create_app(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=str(error),
             ) from error
+        return _public_user(user)
+
+    @app.post("/admin/users/{user_id}/revoke-sessions")
+    def revoke_user_sessions(
+        user_id: UUID,
+        actor: AdminActor,
+        _csrf: Annotated[None, Depends(require_csrf)],
+        db: DbSession,
+    ) -> dict[str, object]:
+        user = db.get(User, user_id)
+        if user is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User not found.",
+            )
+        now = datetime.now(UTC)
+        db.execute(
+            update(AuthSession)
+            .where(
+                AuthSession.user_id == user.id,
+                AuthSession.revoked_at.is_(None),
+            )
+            .values(revoked_at=now)
+        )
+        append_audit_event(
+            db,
+            actor=actor,
+            event_type="user_sessions_revoked",
+            target_type="user",
+            target_id=user.id,
+            details={"revoked_at": now.isoformat()},
+        )
+        db.flush()
+        return _public_user(user)
+
+    @app.post("/admin/users/{user_id}/reset-password")
+    def reset_user_password(
+        user_id: UUID,
+        payload: PasswordResetInput,
+        actor: AdminActor,
+        _csrf: Annotated[None, Depends(require_csrf)],
+        db: DbSession,
+    ) -> dict[str, object]:
+        user = db.get(User, user_id)
+        if user is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User not found.",
+            )
+        try:
+            user.password_hash = hash_password(payload.temporary_password)
+        except ValueError as error:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=str(error),
+            ) from error
+        user.must_change_password = True
+        now = datetime.now(UTC)
+        db.execute(
+            update(AuthSession)
+            .where(
+                AuthSession.user_id == user.id,
+                AuthSession.revoked_at.is_(None),
+            )
+            .values(revoked_at=now)
+        )
+        append_audit_event(
+            db,
+            actor=actor,
+            event_type="user_password_reset",
+            target_type="user",
+            target_id=user.id,
+            details={"must_change_password": True},
+        )
+        db.flush()
         return _public_user(user)
 
     @app.get("/documents")
@@ -1073,6 +1228,9 @@ def _public_user(user: User | AuthenticatedActor) -> dict[str, object]:
         "username": user.username,
         "role": user.role.value,
         "is_active": user.is_active if isinstance(user, User) else True,
+        "must_change_password": (
+            user.must_change_password if isinstance(user, User) else False
+        ),
     }
 
 

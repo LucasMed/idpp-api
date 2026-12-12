@@ -181,6 +181,10 @@ input:disabled, select:disabled { color: #8c989e; background: #f4f6f7; }
 .login-decoration div { position: absolute; width: 540px; height: 540px; right: -210px; top: 10%; border: 1px solid rgb(189 226 218 / 19%); border-radius: 50%; box-shadow: 0 0 0 44px rgb(189 226 218 / 4%), 0 0 0 88px rgb(189 226 218 / 4%), 0 0 0 132px rgb(189 226 218 / 3%); }
 .auth-loading { display: grid; min-height: 100vh; align-content: center; justify-items: center; gap: 10px; color: var(--muted); }
 .auth-loading .brand-mark { width: 46px; height: 46px; }
+.password-change-screen { display: grid; min-height: 100vh; place-items: center; background: linear-gradient(145deg, #eef5f3, #fff); }
+.password-change-card { width: min(420px, calc(100% - 32px)); padding: 34px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); box-shadow: var(--shadow); }
+.password-change-card h1 { margin-bottom: 8px; }
+.password-change-card .muted { margin-bottom: 20px; }
 
 @media (max-width: 1060px) {
   .sidebar { width: 215px; }

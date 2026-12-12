@@ -129,9 +129,12 @@ See [`../../.env.example`](../../.env.example) for the workspace's local-develop
 | `GET` | `/processing-runs/{id}` | Authenticated | Returns the current processing status, validation fields, correction version, and canonical hashes. |
 | `GET` | `/processing-runs/{id}/verification` | Authenticated | Recomputes extraction, validation, and manifest digests and reports whether each snapshot matches. |
 | `GET` | `/admin/users` | Administrator | Lists user accounts. |
+| `POST` | `/admin/users` | Administrator | Creates a user account. Reviewer/submitter passwords are generated when omitted and returned once as `temporary_password`; supplied temporary passwords must be at least 12 characters. Administrator accounts still require a password. |
 | `GET` | `/admin/audit-events` | Administrator | Lists audit events newest first. Supports `actor_user_id`, `target_type`, `target_id`, `action`, inclusive `from`/`to` ISO-8601 date filters, `limit` (1-100), and `offset`. |
-| `POST` | `/admin/users` | Administrator | Creates a user account. |
 | `PATCH` | `/admin/users/{id}` | Administrator | Updates a user's account, role, or active status. |
+| `POST` | `/admin/users/{id}/revoke-sessions` | Administrator + CSRF | Revokes every active session for the target account and records an audit event. |
+| `POST` | `/admin/users/{id}/reset-password` | Administrator + CSRF | Sets a temporary password of at least 12 characters, enables forced change, revokes sessions, and records an audit event. |
+| `POST` | `/auth/change-password` | Authenticated + CSRF | Verifies the current password, sets a new password of at least 12 characters, clears forced-change state, revokes all sessions, and clears the current session cookie; sign in again with the new password. |
 | `GET` | `/intake-attempts` | Authenticated | Lists upload attempts. Submitters see only their own; reviewers and administrators see all. Optional `status` filter and `limit`. |
 | `GET` | `/intake-attempts/{id}` | Authenticated | Returns one upload attempt, including the failed stage, error code, safe display message, and retryability. |
 | `GET` | `/processing-runs/{id}/issues` | Reviewer or administrator | Lists the problems detected for a processing run. |
@@ -157,6 +160,7 @@ A ready-to-run Postman collection is included in `postman/`. It stores session/C
 - Submitters upload documents and can read only their own intake attempts.
 - Reviewers and administrators read processing issues and review cases.
 - Administrators manage accounts. Reviewers and submitters cannot manage users or roles.
+- New reviewer and submitter accounts must replace the system-generated temporary password before using other authenticated API operations. The creation response returns it once; it is not included in user listings or public account responses. Password-change-required sessions can only access the password-change flow, session information, or logout.
 - Disabling an account revokes its active sessions. The last active administrator cannot be disabled or demoted.
 - Audit events distinguish authenticated human actors from system actions such as initial administrator bootstrap.
 
