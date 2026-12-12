@@ -29,7 +29,7 @@ S14:  The admin defines this temporary password during account creation; newly c
 - [x] T3: Implement lifecycle endpoints and audit events. Linked S2-S11.
 - [x] T4: Update UI and docs. Linked S13.
 - [x] T5: Run focused and full verification. Linked S1-S13.
-- [ ] T6: Enforce temporary-password change on first login and require reauthentication after password change. Linked S8, S14.
+- [x] T6: Enforce temporary-password change on first login and require reauthentication after password change. Linked S8, S14. Commit `ba6c2a6`.
 
 ## Log
 
@@ -41,3 +41,4 @@ L6: Final verification: 192 API tests passed; Ruff, frontend typecheck, lint, an
 L8 (2026-12-12): User decision: the admin defines the temporary password during account creation, as with the existing reset flow.
 L9 (2026-12-12): The initial direct pytest attempt could not execute because `TEST_DATABASE_URL` was unset; the isolated PostgreSQL wrapper then passed the targeted tests and all 195 API tests.
 L10 (2026-12-12): Independent verification passed S8 and S14, all 195 API tests, Ruff, and backoffice typecheck/lint/build; the scratch-run Docker cleanup emitted a warning but exited successfully.
+L11 (2026-12-12): T6 completed and committed as `ba6c2a6`.
