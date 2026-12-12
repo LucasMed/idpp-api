@@ -43,6 +43,21 @@ class AdminUserCreateInput(StrictInput):
         return self
 
 
+class RoleCreateInput(StrictInput):
+    code: str = Field(min_length=1, max_length=64, pattern=r"^[a-z][a-z0-9_]*$")
+    name: str = Field(min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=1000)
+    permission_codes: list[str] = Field(max_length=18)
+
+    @model_validator(mode="after")
+    def validate_permissions(self) -> RoleCreateInput:
+        if len(set(self.permission_codes)) != len(self.permission_codes):
+            raise ValueError("Permission codes must not contain duplicates.")
+        if "roles:manage" in self.permission_codes:
+            raise ValueError("Custom roles cannot manage roles.")
+        return self
+
+
 class UserUpdateInput(StrictInput):
     username: str | None = Field(default=None, min_length=1, max_length=120)
     role: UserRole | None = None

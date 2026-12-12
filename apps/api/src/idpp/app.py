@@ -3,7 +3,7 @@ from __future__ import annotations
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, BinaryIO
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from fastapi import (
     Depends,
@@ -20,6 +20,7 @@ from fastapi import (
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select, update
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from idpp.audit import append_audit_event
@@ -57,16 +58,18 @@ from idpp.models import (
     Document,
     IntakeAttempt,
     IntakeChannel,
+    Permission,
     ProcessingIssue,
     ProcessingRun,
     ProcessingRunStatus,
     ReviewCase,
     ReviewCaseStatus,
+    Role,
     User,
     UserRole,
     role_code,
 )
-from idpp.permissions import PermissionCode
+from idpp.permissions import PERMISSION_CATALOG, PermissionCode
 from idpp.provider_factory import build_invoice_extractor
 from idpp.schemas import (
     AdminUserCreateInput,
@@ -77,6 +80,7 @@ from idpp.schemas import (
     PasswordResetInput,
     ReviewCaseReopenInput,
     ReviewCaseResolveInput,
+    RoleCreateInput,
     UserCreateInput,
     UserUpdateInput,
 )
@@ -661,6 +665,96 @@ def create_app(
         usernames = {user.id: user.username for user in users}
         return [_audit_event_payload(event, usernames) for event in events]
 
+    @app.get("/admin/permissions")
+    def list_permissions(
+        _actor: Annotated[
+            AuthenticatedActor,
+            Depends(require_permission(PermissionCode.ROLES_MANAGE)),
+        ],
+    ) -> list[dict[str, str]]:
+        return [
+            {
+                "code": permission.code.value,
+                "name": permission.name,
+                "description": permission.description,
+            }
+            for permission in PERMISSION_CATALOG
+        ]
+
+    @app.get("/admin/roles")
+    def list_roles(
+        _actor: Annotated[
+            AuthenticatedActor,
+            Depends(require_permission(PermissionCode.ROLES_MANAGE)),
+        ],
+        db: DbSession,
+    ) -> list[dict[str, object]]:
+        roles = db.scalars(select(Role).order_by(Role.code)).all()
+        return [_role_payload(role) for role in roles]
+
+    @app.post("/admin/roles", status_code=status.HTTP_201_CREATED)
+    def create_role(
+        payload: RoleCreateInput,
+        actor: Annotated[
+            AuthenticatedActor,
+            Depends(require_permission(PermissionCode.ROLES_MANAGE)),
+        ],
+        _csrf: Annotated[None, Depends(require_csrf)],
+        db: DbSession,
+    ) -> dict[str, object]:
+        existing_role = db.scalar(
+            select(Role).where((Role.code == payload.code) | (Role.name == payload.name))
+        )
+        if existing_role is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="A role with this code or name already exists.",
+            )
+
+        permissions = db.scalars(
+            select(Permission).where(Permission.code.in_(payload.permission_codes))
+        ).all()
+        if {permission.code for permission in permissions} != set(payload.permission_codes):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="One or more permission codes are not in the application catalog.",
+            )
+
+        role = Role(
+            code=payload.code,
+            name=payload.name,
+            description=payload.description,
+            is_system=False,
+            is_active=True,
+            permissions=permissions,
+        )
+        db.add(role)
+        try:
+            db.flush()
+        except IntegrityError as error:
+            if _is_role_conflict(error):
+                db.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="A role with this code or name already exists.",
+                ) from error
+            raise
+
+        append_audit_event(
+            db,
+            actor=actor,
+            event_type="role_created",
+            target_type="role",
+            target_id=uuid5(NAMESPACE_URL, f"idpp:role:{role.code}"),
+            details={
+                "code": role.code,
+                "name": role.name,
+                "permission_codes": sorted(permission.code for permission in role.permissions),
+            },
+        )
+        db.flush()
+        return _role_payload(role)
+
     @app.get("/admin/users")
     def list_users(
         actor: Annotated[
@@ -1242,6 +1336,25 @@ def _safe_audit_details(details: dict[str, object]) -> dict[str, object]:
     }
 
 
+def _is_role_conflict(error: IntegrityError) -> bool:
+    diagnostic = getattr(error.orig, "diag", None)
+    return getattr(diagnostic, "constraint_name", None) in {
+        "roles_pkey",
+        "uq_roles_name",
+    }
+
+
+def _role_payload(role: Role) -> dict[str, object]:
+    return {
+        "code": role.code,
+        "name": role.name,
+        "description": role.description,
+        "is_system": role.is_system,
+        "is_active": role.is_active,
+        "permission_codes": sorted(permission.code for permission in role.permissions),
+    }
+
+
 def _audit_event_payload(
     event: AuditEvent,
     usernames: dict[UUID, str],
@@ -1301,9 +1414,7 @@ def _public_user(user: User | AuthenticatedActor) -> dict[str, object]:
         "username": user.username,
         "role": role_code(user.role),
         "is_active": user.is_active if isinstance(user, User) else True,
-        "must_change_password": (
-            user.must_change_password if isinstance(user, User) else False
-        ),
+        "must_change_password": (user.must_change_password if isinstance(user, User) else False),
     }
 
 
