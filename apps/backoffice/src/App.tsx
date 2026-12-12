@@ -14,15 +14,16 @@ import ProcessingRunPage from './pages/ProcessingRunPage'
 import ReviewQueue from './pages/ReviewQueue'
 import UploadPage from './pages/UploadPage'
 import UsersPage from './pages/UsersPage'
+import AuditLogPage from './pages/AuditLogPage'
 import './App.css'
 
-type Route = 'dashboard' | 'queue' | 'documents' | 'upload' | 'users' | `case/${string}` | `run/${string}`
+type Route = 'dashboard' | 'queue' | 'documents' | 'upload' | 'users' | 'audit' | `case/${string}` | `run/${string}`
 
 function routeFromHash(): Route {
   const path = window.location.hash.replace(/^#\/?/, '')
   if (path.startsWith('case/')) return path as Route
   if (path.startsWith('run/')) return path as Route
-  if (['dashboard', 'queue', 'documents', 'upload', 'users'].includes(path)) return path as Route
+  if (['dashboard', 'queue', 'documents', 'upload', 'users', 'audit'].includes(path)) return path as Route
   return 'dashboard'
 }
 
@@ -89,10 +90,10 @@ function App() {
     if (!user) return
     if (
       user.role === 'submitter' &&
-      (['queue', 'documents', 'users'].includes(route) || route.startsWith('case/'))
+      (['queue', 'documents', 'users', 'audit'].includes(route) || route.startsWith('case/'))
     ) {
       navigate('dashboard')
-    } else if (user.role !== 'admin' && route === 'users') {
+    } else if (user.role !== 'admin' && (route === 'users' || route === 'audit')) {
       navigate('dashboard')
     }
   }, [route, user])
@@ -155,7 +156,12 @@ function App() {
           { route: 'documents' as const, label: 'Documents', glyph: 'D' },
         ]),
     { route: 'upload', label: 'Upload document', glyph: '↑' },
-    ...(user.role === 'admin' ? [{ route: 'users' as const, label: 'User management', glyph: 'U' }] : []),
+    ...(user.role === 'admin'
+      ? [
+          { route: 'users' as const, label: 'User management', glyph: 'U' },
+          { route: 'audit' as const, label: 'Audit log', glyph: 'A' },
+        ]
+      : []),
   ]
 
   return (
@@ -208,6 +214,7 @@ function App() {
           {route === 'documents' && <DocumentsPage openRun={(id) => navigate(`run/${id}`)} />}
           {route === 'upload' && <UploadPage openRun={(id) => navigate(`run/${id}`)} />}
           {route === 'users' && user.role === 'admin' && <UsersPage />}
+          {route === 'audit' && user.role === 'admin' && <AuditLogPage />}
           {caseId && <CaseDetail caseId={caseId} currentUserId={user.id} goBack={() => navigate('queue')} />}
           {runId && (
             <ProcessingRunPage
@@ -231,6 +238,7 @@ function pageTitle(route: Route): string {
     documents: 'Documents',
     upload: 'Upload document',
     users: 'User management',
+    audit: 'Audit log',
   }
   return titles[route] ?? 'IDPP'
 }

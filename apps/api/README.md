@@ -130,6 +130,7 @@ See [`../../.env.example`](../../.env.example) for the workspace's local-develop
 | `GET` | `/processing-runs/{id}/verification` | Authenticated | Recomputes extraction, validation, and manifest digests and reports whether each snapshot matches. |
 | `GET` | `/admin/users` | Administrator | Lists user accounts. |
 | `POST` | `/admin/users` | Administrator | Creates a user account. Reviewer/submitter passwords are generated when omitted and returned once as `temporary_password`; supplied temporary passwords must be at least 12 characters. Administrator accounts still require a password. |
+| `GET` | `/admin/audit-events` | Administrator | Lists audit events newest first. Supports `actor_user_id`, `target_type`, `target_id`, `action`, inclusive `from`/`to` ISO-8601 date filters, `limit` (1-100), and `offset`. |
 | `PATCH` | `/admin/users/{id}` | Administrator | Updates a user's account, role, or active status. |
 | `POST` | `/admin/users/{id}/revoke-sessions` | Administrator + CSRF | Revokes every active session for the target account and records an audit event. |
 | `POST` | `/admin/users/{id}/reset-password` | Administrator + CSRF | Sets a temporary password of at least 12 characters, enables forced change, revokes sessions, and records an audit event. |
