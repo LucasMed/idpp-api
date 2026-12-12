@@ -127,7 +127,7 @@ export default function UsersPage() {
             <input autoComplete="username" maxLength={120} onChange={(event) => setUsername(event.target.value)} required value={username} />
           </label>
           <label>
-            <span>Temporary password</span>
+            <span>{role === 'admin' ? 'Password' : 'Temporary password'}</span>
             <input autoComplete="new-password" maxLength={1024} onChange={(event) => setPassword(event.target.value)} required type="password" value={password} />
           </label>
           <label>

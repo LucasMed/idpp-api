@@ -58,9 +58,34 @@ def test_admin_can_revoke_and_reset_password(
         },
         headers=csrf_headers(target_client),
     )
-    assert change.status_code == 200
-    assert change.json()["must_change_password"] is False
-    assert target_client.get("/auth/me").json()["must_change_password"] is False
+    assert change.status_code == 204
+    assert "Max-Age=0" in change.headers["set-cookie"]
+    assert target_client.get("/auth/me").status_code == 401
+
+    old_password_client = TestClient(client.app, base_url="https://testserver")
+    old_login_csrf = old_password_client.get("/auth/login-csrf")
+    old_login = old_password_client.post(
+        "/auth/login",
+        json={
+            "username": "lifecycle-target",
+            "password": "temporary password 123",
+        },
+        headers={"X-CSRF-Token": old_login_csrf.json()["csrf_token"]},
+    )
+    assert old_login.status_code == 401
+    old_password_client.close()
+
+    login_csrf = target_client.get("/auth/login-csrf")
+    new_login = target_client.post(
+        "/auth/login",
+        json={
+            "username": "lifecycle-target",
+            "password": "new sufficiently strong password",
+        },
+        headers={"X-CSRF-Token": login_csrf.json()["csrf_token"]},
+    )
+    assert new_login.status_code == 200
+    assert new_login.json()["user"]["must_change_password"] is False
 
     with Session(engine) as session:
         stored = session.get(User, target.id)

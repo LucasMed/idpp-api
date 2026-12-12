@@ -494,10 +494,12 @@ def create_app(
     @app.post("/auth/change-password")
     def change_password(
         payload: PasswordChangeInput,
+        request: Request,
+        response: Response,
         actor: CurrentActor,
         _csrf: Annotated[None, Depends(require_csrf)],
         db: DbSession,
-    ) -> dict[str, object]:
+    ) -> Response:
         user = db.get(User, actor.user_id)
         if user is None or not verify_password(user.password_hash, payload.current_password):
             raise HTTPException(
@@ -517,7 +519,6 @@ def create_app(
             update(AuthSession)
             .where(
                 AuthSession.user_id == user.id,
-                AuthSession.id != actor.session_id,
                 AuthSession.revoked_at.is_(None),
             )
             .values(revoked_at=now)
@@ -531,7 +532,16 @@ def create_app(
             details={"must_change_password": False},
         )
         db.flush()
-        return _public_user(user)
+        settings: Settings = request.app.state.settings
+        response.delete_cookie(
+            key=settings.session_cookie_name,
+            path="/",
+            secure=request.url.scheme == "https",
+            httponly=True,
+            samesite=settings.cookie_samesite,
+        )
+        response.status_code = status.HTTP_204_NO_CONTENT
+        return response
 
     @app.post("/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
     def logout(

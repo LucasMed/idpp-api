@@ -99,6 +99,53 @@ def test_usernames_are_case_insensitively_unique(
     assert events[0].actor_user_id == admin_user.id
 
 
+@pytest.mark.parametrize(
+    ("role", "must_change_password"),
+    [
+        (UserRole.REVIEWER, True),
+        (UserRole.SUBMITTER, True),
+        (UserRole.ADMIN, False),
+    ],
+)
+def test_new_accounts_require_temporary_password_change_by_role(
+    client: TestClient,
+    admin_user: User,
+    role: UserRole,
+    must_change_password: bool,
+) -> None:
+    login(client, "admin")
+    response = client.post(
+        "/admin/users",
+        json={
+            "username": f"first-{role.value}",
+            "password": "temporary password 123",
+            "role": role.value,
+        },
+        headers=csrf_headers(client),
+    )
+
+    assert response.status_code == 201
+    assert response.json()["must_change_password"] is must_change_password
+
+    user_client = TestClient(client.app, base_url="https://testserver")
+    login_csrf = user_client.get("/auth/login-csrf")
+    login_response = user_client.post(
+        "/auth/login",
+        json={
+            "username": f"first-{role.value}",
+            "password": "temporary password 123",
+        },
+        headers={"X-CSRF-Token": login_csrf.json()["csrf_token"]},
+    )
+
+    assert login_response.status_code == 200
+    assert login_response.json()["user"]["must_change_password"] is must_change_password
+    assert user_client.get("/intake-attempts").status_code == (
+        403 if must_change_password else 200
+    )
+    user_client.close()
+
+
 def test_concurrent_admin_demotion_never_removes_last_admin(engine) -> None:
     first_admin = create_test_user(engine, "admin-a", role=UserRole.ADMIN)
     second_admin = create_test_user(engine, "admin-b", role=UserRole.ADMIN)

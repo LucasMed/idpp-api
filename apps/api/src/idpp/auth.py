@@ -19,6 +19,10 @@ from idpp.security import (
     hash_session_token,
 )
 
+PASSWORD_CHANGE_ALLOWED_PATHS = frozenset(
+    {"/auth/csrf", "/auth/me", "/auth/change-password", "/auth/logout"}
+)
+
 
 @dataclass(frozen=True)
 class AuthenticatedActor:
@@ -52,6 +56,11 @@ def get_current_actor(
     user = db.get(User, auth_session.user_id)
     if user is None or not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED)
+    if user.must_change_password and request.url.path not in PASSWORD_CHANGE_ALLOWED_PATHS:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Change your temporary password before continuing.",
+        )
 
     return AuthenticatedActor(
         user_id=user.id,
