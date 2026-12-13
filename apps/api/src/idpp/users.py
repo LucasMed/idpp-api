@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from idpp.audit import SystemActor, append_audit_event
-from idpp.auth import AuthenticatedActor
+from idpp.auth import AuthenticatedActor, permissions_for_actor
 from idpp.models import USERNAME_UNIQUE_CONSTRAINT, AuthSession, Role, User, UserRole, role_code
 from idpp.schemas import UserCreateInput, UserUpdateInput
 from idpp.security import hash_password
@@ -36,6 +36,10 @@ class RoleNotFound(Exception):
 
 
 class InactiveRole(Exception):
+    pass
+
+
+class RoleAssignmentForbidden(Exception):
     pass
 
 
@@ -77,13 +81,28 @@ def resolve_active_role(session: Session, code: str) -> Role:
     return role
 
 
+def ensure_actor_can_grant_role(
+    session: Session,
+    *,
+    actor: AuthenticatedActor | SystemActor,
+    role: Role,
+) -> None:
+    """Reject grants that would confer permissions the actor does not hold."""
+    if isinstance(actor, SystemActor):
+        return
+    granted_permissions = {permission.code for permission in role.permissions}
+    if not granted_permissions.issubset(permissions_for_actor(session, actor)):
+        raise RoleAssignmentForbidden
+
+
 def create_user(
     session: Session,
     *,
     data: UserCreateInput,
     actor: AuthenticatedActor | SystemActor,
 ) -> User:
-    resolve_active_role(session, data.role)
+    target_role = resolve_active_role(session, data.role)
+    ensure_actor_can_grant_role(session, actor=actor, role=target_role)
     username, username_normalized = normalize_username(data.username)
     if session.scalar(select(User.id).where(User.username_normalized == username_normalized)):
         raise UsernameAlreadyExists
@@ -167,8 +186,12 @@ def update_user(
         else user.is_active
     )
     role_assigned = "role" in data.model_fields_set
-    if role_assigned or (new_is_active and not user.is_active):
-        resolve_active_role(session, new_role)
+    reactivating = new_is_active and not user.is_active
+    if role_assigned or reactivating:
+        target_role = resolve_active_role(session, new_role)
+        grants_new_role = role_assigned and new_role != role_code(user.role)
+        if grants_new_role or reactivating:
+            ensure_actor_can_grant_role(session, actor=actor, role=target_role)
 
     removes_active_admin = (
         role_code(user.role) == UserRole.ADMIN

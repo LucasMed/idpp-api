@@ -105,6 +105,7 @@ from idpp.storage import (
 from idpp.users import (
     InactiveRole,
     LastActiveAdministrator,
+    RoleAssignmentForbidden,
     RoleNotFound,
     UsernameAlreadyExists,
     UserNotFound,
@@ -931,6 +932,11 @@ def create_app(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Role is inactive.",
             ) from error
+        except RoleAssignmentForbidden as error:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cannot assign a role that grants permissions you do not hold.",
+            ) from error
         except UsernameAlreadyExists as error:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -973,6 +979,11 @@ def create_app(
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="User not found.",
+            ) from error
+        except RoleAssignmentForbidden as error:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cannot assign a role that grants permissions you do not hold.",
             ) from error
         except UsernameAlreadyExists as error:
             raise HTTPException(
