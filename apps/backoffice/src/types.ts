@@ -1,4 +1,4 @@
-export type UserRole = 'admin' | 'reviewer' | 'submitter'
+export type UserRole = string
 
 export interface User {
   id: string
@@ -6,6 +6,21 @@ export interface User {
   role: UserRole
   is_active: boolean
   must_change_password: boolean
+}
+
+export interface RoleDefinition {
+  code: string
+  name: string
+  description: string | null
+  is_system: boolean
+  is_active: boolean
+  permission_codes: string[]
+}
+
+export interface PermissionDefinition {
+  code: string
+  name: string
+  description: string
 }
 
 export type InvoiceFieldName =

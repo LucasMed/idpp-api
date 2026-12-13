@@ -1,13 +1,14 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { apiGet, apiPatch, apiPost, errorMessage } from '../api'
 import StatusBadge from '../components/StatusBadge'
-import type { User, UserRole } from '../types'
+import type { RoleDefinition, User, UserRole } from '../types'
 
 type CreatedUserResponse = User & { temporary_password?: string }
 type CreatedTemporaryPassword = { username: string; password: string }
 
 export default function UsersPage() {
   const [users, setUsers] = useState<User[]>([])
+  const [roles, setRoles] = useState<RoleDefinition[]>([])
   const [draftNames, setDraftNames] = useState<Record<string, string>>({})
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -21,14 +22,34 @@ export default function UsersPage() {
   const [temporaryPasswords, setTemporaryPasswords] = useState<Record<string, string>>({})
 
   async function loadUsers() {
-    setUsers(await apiGet<User[]>('/admin/users'))
+    const [userData, roleData] = await Promise.all([
+      apiGet<User[]>('/admin/users'),
+      apiGet<RoleDefinition[]>('/admin/roles'),
+    ])
+    setUsers(userData)
+    setRoles(roleData)
   }
 
   useEffect(() => {
     let active = true
-    apiGet<User[]>('/admin/users')
-      .then((data) => {
-        if (active) setUsers(data)
+    Promise.all([
+      apiGet<User[]>('/admin/users'),
+      apiGet<RoleDefinition[]>('/admin/roles'),
+    ])
+      .then(([userData, roleData]) => {
+        if (!active) return
+        setUsers(userData)
+        setRoles(roleData)
+        setRole((current) => {
+          if (roleData.some((candidate) => candidate.code === current && candidate.is_active)) {
+            return current
+          }
+          const fallback =
+            roleData.find((candidate) => candidate.code === 'reviewer' && candidate.is_active) ??
+            roleData.find((candidate) => candidate.is_active && candidate.code !== 'admin') ??
+            roleData.find((candidate) => candidate.is_active)
+          return fallback?.code ?? current
+        })
       })
       .catch((loadError: unknown) => {
         if (active) setError(errorMessage(loadError))
@@ -40,6 +61,8 @@ export default function UsersPage() {
       active = false
     }
   }, [])
+
+  const assignableRoles = roles.filter((candidate) => candidate.is_active)
 
   async function createUser(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -172,11 +195,14 @@ export default function UsersPage() {
                 setRole(nextRole)
                 if (nextRole !== 'admin') setPassword('')
               }}
+              required
               value={role}
             >
-              <option value="reviewer">Reviewer</option>
-              <option value="submitter">Submitter</option>
-              <option value="admin">Administrator</option>
+              {assignableRoles.map((candidate) => (
+                <option key={candidate.code} value={candidate.code}>
+                  {candidate.name}
+                </option>
+              ))}
             </select>
           </label>
           <button className="button button-primary" disabled={saving} type="submit">
@@ -233,9 +259,14 @@ export default function UsersPage() {
                           onChange={(event) => void updateUser(user.id, { role: event.target.value as UserRole })}
                           value={user.role}
                         >
-                          <option value="admin">Administrator</option>
-                          <option value="reviewer">Reviewer</option>
-                          <option value="submitter">Submitter</option>
+                          {assignableRoles.map((candidate) => (
+                            <option key={candidate.code} value={candidate.code}>
+                              {candidate.name}
+                            </option>
+                          ))}
+                          {!assignableRoles.some((candidate) => candidate.code === user.role) && (
+                            <option value={user.role}>{user.role} (unavailable)</option>
+                          )}
                         </select>
                       </td>
                       <td><StatusBadge status={user.is_active ? 'active' : 'inactive'} /></td>
