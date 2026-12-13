@@ -61,7 +61,7 @@ Acceptance:
 - T1b — Add ORM models, application catalog, and backward-compatible role serialization; linked S1-S3; route: inline; status: done; depends on T1a; commit: `ebb2765`.
 - T2 — Enforce catalog permissions across existing API operations while preserving current behavior; linked S2-S3, S5; route: inline; status: done; depends on T1b; commit: `d170e4a`.
 - T3a — Add the permission catalog/role listing and audited role creation API; linked S1-S5; route: inline; status: done; depends on T2; commit: `88a530d`.
-- T3b — Add role update/deactivation APIs, validation, conflict handling, and audit tests; linked S1-S5; route: inline; status: pending; depends on T3a; commit: TBD.
+- T3b — Add role update/deactivation APIs, validation, conflict handling, and audit tests; linked S1-S5; route: inline; status: done; depends on T3a; commit: `b8d19c2`.
 - T3c — Allow active custom roles on user create/update and add Postman/API documentation coverage; linked S1-S5; route: inline; status: pending; depends on T3b; commit: TBD.
 - T4 — Add the administrator role-management UI and update backoffice documentation; linked S1-S5; route: inline; status: pending; depends on T3c; commit: TBD.
 
@@ -70,7 +70,7 @@ Review slices, each targeting `main` after its prerequisite PR is merged:
 - PR 2 — T1b ORM models, catalog, and compatibility tests; estimate ~275/400 authored lines; depends on PR 1.
 - PR 3 — T2 permission enforcement and compatibility tests; estimate ~300/400 authored lines; depends on PR 2.
 - PR 4 — T3a permission catalog, role listing/creation, and audit tests; estimate ~350/400 authored lines; depends on PR 3.
-- PR 5 — T3b role update/deactivation, validation, conflict handling, and audit tests; estimate ~300/400 authored lines; depends on PR 4.
+- PR 5 — T3b role update/deactivation, validation, conflict handling, and audit tests; estimate ~360/400 authored lines; depends on PR 4.
 - PR 6 — T3c user assignment to active custom roles, Postman coverage, and API docs; estimate ~300/400 authored lines; depends on PR 5.
 - PR 7 — T4 administrator role-management UI and backoffice documentation; estimate ~250/400 authored lines; depends on PR 6.
 
@@ -96,3 +96,5 @@ Review slices, each targeting `main` after its prerequisite PR is merged:
 - L19 — User approved the decision to let administrators assign active custom roles to accounts during creation or updates: `true`.
 - L20 — Re-estimated the remaining role API and account-assignment work; split T3 into three sequential slices (read/create, update/deactivate, and user assignment/Postman/docs) to keep each review slice below the 400-line budget. Revised forecast is approximately 2,100 authored lines across seven slices; no feature scope was removed.
 - L21 — T3a adds `GET /admin/permissions`, `GET /admin/roles`, and CSRF-protected `POST /admin/roles`, with `roles:manage` authorization, fixed-catalog validation, duplicate conflict handling, and `role_created` audit events. Since audit `target_id` is UUID while role codes are strings, the event stores a stable UUIDv5 derived from the role code and includes the code in its details; no schema migration was needed. Focused PostgreSQL tests passed (8), the full API suite passed (208), Ruff lint/format checks passed, and the independent verifier found no blockers. Parent spot-check passed (8 focused tests). Risk: items 2 and 3 (authorization/security and shared API behavior); work-unit commit: `88a530d`.
+- L22 — Started T3b to add validated role updates/deactivation, enforce protected-admin invariants and active-user HTTP 409 conflicts, and audit changes. The implementation remains inline on the existing feature branch.
+- L23 — T3b adds `PATCH /admin/roles/{code}` for role updates, permission changes, deactivation, and reactivation. It preserves `roles:manage` on built-in `admin`, prevents its deactivation, rejects `roles:manage` on other roles, returns 409 for duplicate names or active-user deactivation, and audits successful mutations with stable role UUIDv5 targets. The role row is selected `FOR UPDATE`; future T3c account-role assignment must also lock the role row to serialize assignment against deactivation. Four new tests failed against the baseline because PATCH was absent; focused tests then passed (12), the API suite passed (212), Ruff lint/format passed, and independent verification found no blockers. Added direct reactivation/audit coverage after review and reran the focused tests (12 passed). Risk: items 2 and 3 (authorization/security and shared API behavior); work-unit commit: `b8d19c2`.

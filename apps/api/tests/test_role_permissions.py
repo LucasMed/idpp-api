@@ -129,6 +129,213 @@ def test_non_admin_cannot_read_or_create_roles(client, engine) -> None:
         assert session.get(Role, "unauthorized_role") is None
 
 
+def test_admin_can_update_custom_role_and_audit_changes(engine, client) -> None:
+    create_test_user(engine, "role-update-admin", role=UserRole.ADMIN)
+    login(client, "role-update-admin")
+    create_response = client.post(
+        "/admin/roles",
+        headers=csrf_headers(client),
+        json={
+            "code": "custom_editor",
+            "name": "Custom Editor",
+            "description": "Original description.",
+            "permission_codes": ["documents:read_all"],
+        },
+    )
+    assert create_response.status_code == 201
+
+    update_response = client.patch(
+        "/admin/roles/custom_editor",
+        headers=csrf_headers(client),
+        json={
+            "name": "Senior Editor",
+            "description": "Updated description.",
+            "permission_codes": ["documents:read_all", "documents:correct"],
+        },
+    )
+
+    assert update_response.status_code == 200
+    assert update_response.json() == {
+        "code": "custom_editor",
+        "name": "Senior Editor",
+        "description": "Updated description.",
+        "is_system": False,
+        "is_active": True,
+        "permission_codes": ["documents:correct", "documents:read_all"],
+    }
+    with Session(engine) as session:
+        event = session.scalar(select(AuditEvent).where(AuditEvent.event_type == "role_updated"))
+        assert event is not None
+        assert event.target_id == uuid5(NAMESPACE_URL, "idpp:role:custom_editor")
+        assert event.details == {
+            "code": "custom_editor",
+            "changes": {
+                "name": {"from": "Custom Editor", "to": "Senior Editor"},
+                "description": {
+                    "from": "Original description.",
+                    "to": "Updated description.",
+                },
+                "permission_codes": {
+                    "from": ["documents:read_all"],
+                    "to": ["documents:correct", "documents:read_all"],
+                },
+            },
+        }
+
+
+def test_role_update_validates_permissions_conflicts_and_protects_admin(engine, client) -> None:
+    create_test_user(engine, "role-invariant-admin", role=UserRole.ADMIN)
+    login(client, "role-invariant-admin")
+    for code, name in (("role_one", "Role One"), ("role_two", "Role Two")):
+        response = client.post(
+            "/admin/roles",
+            headers=csrf_headers(client),
+            json={"code": code, "name": name, "permission_codes": []},
+        )
+        assert response.status_code == 201
+
+    unknown_permission_response = client.patch(
+        "/admin/roles/role_one",
+        headers=csrf_headers(client),
+        json={"permission_codes": ["unknown:permission"]},
+    )
+    manager_permission_response = client.patch(
+        "/admin/roles/role_one",
+        headers=csrf_headers(client),
+        json={"permission_codes": ["roles:manage"]},
+    )
+    duplicate_name_response = client.patch(
+        "/admin/roles/role_one",
+        headers=csrf_headers(client),
+        json={"name": "Role Two"},
+    )
+    empty_update_response = client.patch(
+        "/admin/roles/role_one",
+        headers=csrf_headers(client),
+        json={},
+    )
+    admin_deactivation_response = client.patch(
+        "/admin/roles/admin",
+        headers=csrf_headers(client),
+        json={"is_active": False},
+    )
+    admin_permission_codes = sorted(
+        permission.code.value
+        for permission in PERMISSION_CATALOG
+        if permission.code is not PermissionCode.ROLES_MANAGE
+    )
+    admin_permission_response = client.patch(
+        "/admin/roles/admin",
+        headers=csrf_headers(client),
+        json={"permission_codes": admin_permission_codes},
+    )
+
+    assert unknown_permission_response.status_code == 422
+    assert manager_permission_response.status_code == 422
+    assert duplicate_name_response.status_code == 409
+    assert empty_update_response.status_code == 422
+    assert admin_deactivation_response.status_code == 409
+    assert admin_permission_response.status_code == 409
+    with Session(engine) as session:
+        assert session.get(Role, "role_one").name == "Role One"
+        administrator = session.get(Role, "admin")
+        assert administrator is not None
+        assert administrator.is_active is True
+        assert PermissionCode.ROLES_MANAGE.value in {
+            permission.code for permission in administrator.permissions
+        }
+
+
+def test_role_deactivation_rejects_active_assignments_and_audits_success(engine, client) -> None:
+    create_test_user(engine, "role-deactivate-admin", role=UserRole.ADMIN)
+    login(client, "role-deactivate-admin")
+    create_response = client.post(
+        "/admin/roles",
+        headers=csrf_headers(client),
+        json={
+            "code": "custom_idle",
+            "name": "Custom Idle",
+            "permission_codes": [],
+        },
+    )
+    assert create_response.status_code == 201
+    with Session(engine) as session:
+        user = User(
+            username="assigned-idle-user",
+            username_normalized="assigned-idle-user",
+            password_hash=hash_password("correct horse battery staple"),
+            role="custom_idle",
+            is_active=True,
+        )
+        session.add(user)
+        session.commit()
+        user_id = user.id
+
+    conflict_response = client.patch(
+        "/admin/roles/custom_idle",
+        headers=csrf_headers(client),
+        json={"is_active": False},
+    )
+    assert conflict_response.status_code == 409
+    with Session(engine) as session:
+        role = session.get(Role, "custom_idle")
+        assert role is not None
+        assert role.is_active is True
+        assigned_user = session.get(User, user_id)
+        assert assigned_user is not None
+        assigned_user.is_active = False
+        session.commit()
+
+    deactivate_response = client.patch(
+        "/admin/roles/custom_idle",
+        headers=csrf_headers(client),
+        json={"is_active": False},
+    )
+
+    assert deactivate_response.status_code == 200
+    assert deactivate_response.json()["is_active"] is False
+    activate_response = client.patch(
+        "/admin/roles/custom_idle",
+        headers=csrf_headers(client),
+        json={"is_active": True},
+    )
+    assert activate_response.status_code == 200
+    assert activate_response.json()["is_active"] is True
+    with Session(engine) as session:
+        events = session.scalars(select(AuditEvent).where(AuditEvent.target_type == "role")).all()
+        assert [event.event_type for event in events].count("role_deactivated") == 1
+        assert [event.event_type for event in events].count("role_activated") == 1
+        deactivated_event = next(
+            event for event in events if event.event_type == "role_deactivated"
+        )
+        assert deactivated_event.target_id == uuid5(NAMESPACE_URL, "idpp:role:custom_idle")
+
+
+def test_role_update_requires_admin_permission_and_csrf(engine, client) -> None:
+    create_test_user(engine, "role-update-reviewer", role=UserRole.REVIEWER)
+    with Session(engine) as session:
+        session.add(Role(code="update_target", name="Update Target"))
+        session.commit()
+    login(client, "role-update-reviewer")
+
+    missing_csrf_response = client.patch(
+        "/admin/roles/update_target",
+        json={"name": "Changed Target"},
+    )
+    reviewer_response = client.patch(
+        "/admin/roles/update_target",
+        headers=csrf_headers(client),
+        json={"name": "Changed Target"},
+    )
+
+    assert missing_csrf_response.status_code == 403
+    assert reviewer_response.status_code == 403
+    with Session(engine) as session:
+        target = session.get(Role, "update_target")
+        assert target is not None
+        assert target.name == "Update Target"
+
+
 def test_role_permissions_migration_preserves_existing_user_role(engine) -> None:
     with Session(engine) as session:
         user = User(
