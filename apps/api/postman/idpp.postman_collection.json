@@ -349,6 +349,68 @@
                     "response": []
                 },
                 {
+                    "name": "List permission catalog",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {"key": "Accept", "value": "application/json"},
+                            {"key": "Cookie", "value": "idpp_session={{session_token}}"}
+                        ],
+                        "url": "{{base_url}}/admin/permissions"
+                    },
+                    "response": []
+                },
+                {
+                    "name": "List roles",
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {"key": "Accept", "value": "application/json"},
+                            {"key": "Cookie", "value": "idpp_session={{session_token}}"}
+                        ],
+                        "url": "{{base_url}}/admin/roles"
+                    },
+                    "response": []
+                },
+                {
+                    "name": "Create custom role",
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {"key": "Accept", "value": "application/json"},
+                            {"key": "Content-Type", "value": "application/json"},
+                            {"key": "X-CSRF-Token", "value": "{{csrf_token}}"},
+                            {"key": "Cookie", "value": "idpp_session={{session_token}}"}
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"code\": \"document_specialist\",\n  \"name\": \"Document Specialist\",\n  \"description\": \"Reads and corrects documents.\",\n  \"permission_codes\": [\"documents:read_all\", \"documents:correct\"]\n}",
+                            "options": {"raw": {"language": "json"}}
+                        },
+                        "url": "{{base_url}}/admin/roles"
+                    },
+                    "response": []
+                },
+                {
+                    "name": "Update custom role",
+                    "request": {
+                        "method": "PATCH",
+                        "header": [
+                            {"key": "Accept", "value": "application/json"},
+                            {"key": "Content-Type", "value": "application/json"},
+                            {"key": "X-CSRF-Token", "value": "{{csrf_token}}"},
+                            {"key": "Cookie", "value": "idpp_session={{session_token}}"}
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"description\": \"Reads and corrects assigned documents.\",\n  \"permission_codes\": [\"documents:read_all\", \"documents:correct\"]\n}",
+                            "options": {"raw": {"language": "json"}}
+                        },
+                        "url": "{{base_url}}/admin/roles/document_specialist"
+                    },
+                    "response": []
+                },
+                {
                     "name": "List audit events",
                     "event": [
                         {
@@ -413,7 +475,7 @@
                     "response": []
                 },
                 {
-                    "name": "Create reviewer/submitter (generated temporary password)",
+                    "name": "Create non-admin user (generated temporary password)",
                     "event": [
                         {
                             "listen": "test",
@@ -426,7 +488,7 @@
                                     "if (pm.response.code === 201) {",
                                     "  var body = pm.response.json();",
                                     "  if (body.id) pm.collectionVariables.set('target_user_id', body.id);",
-                                    "  if (body.role === 'reviewer' || body.role === 'submitter') {",
+                                    "  if (body.role !== 'admin') {",
                                     "    pm.test('temporary password returned and valid', function () {",
                                     "      pm.expect(body.temporary_password).to.be.a('string');",
                                     "      pm.expect(body.temporary_password.length).to.be.at.least(12);",

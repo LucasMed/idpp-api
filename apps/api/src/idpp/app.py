@@ -103,7 +103,9 @@ from idpp.storage import (
     UnsupportedDocumentType,
 )
 from idpp.users import (
+    InactiveRole,
     LastActiveAdministrator,
+    RoleNotFound,
     UsernameAlreadyExists,
     UserNotFound,
     create_user,
@@ -898,7 +900,7 @@ def create_app(
         db: DbSession,
     ) -> dict[str, object]:
         temporary_password = None
-        if payload.role is UserRole.ADMIN:
+        if payload.role == UserRole.ADMIN:
             if payload.password is None:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -919,6 +921,16 @@ def create_app(
                 ),
                 actor=actor,
             )
+        except RoleNotFound as error:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Role not found.",
+            ) from error
+        except InactiveRole as error:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Role is inactive.",
+            ) from error
         except UsernameAlreadyExists as error:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -947,6 +959,16 @@ def create_app(
     ) -> dict[str, object]:
         try:
             user = update_user(db, user_id=user_id, data=payload, actor=actor)
+        except RoleNotFound as error:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Role not found.",
+            ) from error
+        except InactiveRole as error:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Role is inactive.",
+            ) from error
         except UserNotFound as error:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,

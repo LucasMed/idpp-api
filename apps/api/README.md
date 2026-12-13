@@ -129,9 +129,13 @@ See [`../../.env.example`](../../.env.example) for the workspace's local-develop
 | `GET` | `/processing-runs/{id}` | Authenticated | Returns the current processing status, validation fields, correction version, and canonical hashes. |
 | `GET` | `/processing-runs/{id}/verification` | Authenticated | Recomputes extraction, validation, and manifest digests and reports whether each snapshot matches. |
 | `GET` | `/admin/users` | Administrator | Lists user accounts. |
-| `POST` | `/admin/users` | Administrator | Creates a user account. Reviewer/submitter passwords are generated when omitted and returned once as `temporary_password`; supplied temporary passwords must be at least 12 characters. Administrator accounts still require a password. |
+| `POST` | `/admin/users` | Administrator | Creates a user account with an active built-in or custom role. Reviewer/submitter and custom-role passwords are generated when omitted and returned once as `temporary_password`; supplied temporary passwords must be at least 12 characters. Administrator accounts still require a password. |
 | `GET` | `/admin/audit-events` | Administrator | Lists audit events newest first. Supports `actor_user_id`, `target_type`, `target_id`, `action`, inclusive `from`/`to` ISO-8601 date filters, `limit` (1-100), and `offset`. |
-| `PATCH` | `/admin/users/{id}` | Administrator | Updates a user's account, role, or active status. |
+| `GET` | `/admin/permissions` | Administrator | Lists the application-defined permission catalog. |
+| `GET` | `/admin/roles` | Administrator | Lists built-in and custom roles with active status and assigned permissions. |
+| `POST` | `/admin/roles` | Administrator + CSRF | Creates a custom role from fixed catalog permission codes. Custom roles cannot receive `roles:manage`. |
+| `PATCH` | `/admin/roles/{code}` | Administrator + CSRF | Updates a role name, description, permissions, or active status. The built-in `admin` role cannot lose `roles:manage` or be deactivated; deactivation with active assigned users returns `409`. |
+| `PATCH` | `/admin/users/{id}` | Administrator | Updates a user's account, role, or active status. A role must exist and be active before it can be assigned, and reactivating an account also requires its role to be active. |
 | `POST` | `/admin/users/{id}/revoke-sessions` | Administrator + CSRF | Revokes every active session for the target account and records an audit event. |
 | `POST` | `/admin/users/{id}/reset-password` | Administrator + CSRF | Sets a temporary password of at least 12 characters, enables forced change, revokes sessions, and records an audit event. |
 | `POST` | `/auth/change-password` | Authenticated + CSRF | Verifies the current password, sets a new password of at least 12 characters, clears forced-change state, revokes all sessions, and clears the current session cookie; sign in again with the new password. |
@@ -156,7 +160,7 @@ A ready-to-run Postman collection is included in `postman/`. It stores session/C
 - Session tokens are random, stored in the database as hashes, expire according to `IDPP_SESSION_TTL_SECONDS`, and can be revoked.
 - Session cookies are `Secure` and `HttpOnly`; the session cookie's `SameSite` policy is configurable.
 - Mutating authenticated requests require a valid `X-CSRF-Token`.
-- Accounts carry one role: `submitter`, `reviewer`, or `admin`.
+- Accounts carry one built-in or custom active role: built-ins are `submitter`, `reviewer`, and `admin`.
 - Submitters upload documents and can read only their own intake attempts.
 - Reviewers and administrators read processing issues and review cases.
 - Administrators manage accounts. Reviewers and submitters cannot manage users or roles.
