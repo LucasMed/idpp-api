@@ -117,11 +117,12 @@ administrator:
 
 Permissions are defined by the API; the backoffice cannot create arbitrary
 permission identifiers. The built-in `admin` role keeps `roles:manage` and
-cannot be deactivated, and no other role can receive `roles:manage`. Built-in
-roles keep their documented permission assignments and cannot be edited from
-this page. A custom role can only be deactivated after every active account
-assigned to it has been moved to another role; otherwise the API rejects the
-change with a conflict and the page shows the error.
+cannot be deactivated, and no other role can receive `roles:manage`. The page
+lets an administrator edit the permissions of custom roles and of the built-in
+`reviewer` and `submitter` roles; the protected `admin` role's permission set is
+not editable from this page. A role can only be deactivated after every active
+account assigned to it has been moved to another role; otherwise the API rejects
+the change with a conflict and the page shows the error.
 
 **User management** only offers active roles for new or updated accounts. An
 account that still points at a deactivated role shows that role as unavailable

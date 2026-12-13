@@ -127,7 +127,7 @@ export default function RolesPage() {
     if (nextName && nextName !== role.name) changes.name = nextName
     const nextDescription = editDescription.trim() || null
     if (nextDescription !== (role.description ?? null)) changes.description = nextDescription
-    if (!role.is_system) {
+    if (role.code !== PROTECTED_ROLE) {
       const nextCodes = sortedCodes(editPermissions)
       const currentCodes = [...role.permission_codes].sort()
       if (nextCodes.join('|') !== currentCodes.join('|')) changes.permission_codes = nextCodes
@@ -181,8 +181,8 @@ export default function RolesPage() {
           <p className="eyebrow">ACCESS CONTROL</p>
           <h1>Roles and permissions</h1>
           <p className="muted">
-            Assign permissions from the application catalog to custom roles. Built-in roles keep
-            their documented capabilities.
+            Assign permissions from the application catalog to any role except the protected admin
+            role, which always keeps its role-management permission.
           </p>
         </div>
       </section>
@@ -330,9 +330,10 @@ export default function RolesPage() {
                               />
                             </label>
                             <div className="role-wide-field">
-                              {role.is_system ? (
+                              {role.code === PROTECTED_ROLE ? (
                                 <p className="muted">
-                                  Built-in roles keep their fixed permission assignments.
+                                  The protected admin role always keeps its role-management
+                                  permission.
                                 </p>
                               ) : (
                                 <PermissionPicker
