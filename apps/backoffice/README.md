@@ -105,6 +105,28 @@ proxy.
 The API enforces authorization. Frontend navigation only reflects the current
 role and is not an authorization boundary.
 
+### Role and permission management
+
+Administrators manage the role catalog from **Roles & permissions** (`#/roles`).
+The page lists every role with its permissions and status, and lets an
+administrator:
+
+- create a custom role from the fixed application permission catalog;
+- rename a role, change its description, and assign or remove its permissions;
+- activate or deactivate a role.
+
+Permissions are defined by the API; the backoffice cannot create arbitrary
+permission identifiers. The built-in `admin` role keeps `roles:manage` and
+cannot be deactivated, and no other role can receive `roles:manage`. Built-in
+roles keep their documented permission assignments and cannot be edited from
+this page. A custom role can only be deactivated after every active account
+assigned to it has been moved to another role; otherwise the API rejects the
+change with a conflict and the page shows the error.
+
+**User management** only offers active roles for new or updated accounts. An
+account that still points at a deactivated role shows that role as unavailable
+until an administrator assigns an active one.
+
 ## Session and document security
 
 - Session credentials use the API's HttpOnly cookie; the frontend does not put

@@ -155,6 +155,23 @@ input:disabled, select:disabled { color: #8c989e; background: #f4f6f7; }
 .definition-list dd { margin: 0; color: #485e68; font: .72rem ui-monospace, monospace; overflow-wrap: anywhere; }
 .create-user-form { display: grid; grid-template-columns: 1fr 1.2fr 1fr auto; gap: 12px; align-items: end; margin-top: 17px; }
 .create-user-form label span { font-size: .72rem; }
+.role-form, .role-edit-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: end; margin-top: 17px; }
+.role-edit-form { margin: 4px 0 10px; padding: 16px; border: 1px solid var(--line); border-radius: 9px; background: #f9fcfb; }
+.role-form label, .role-edit-form label { display: grid; gap: 6px; color: #566873; font-size: .76rem; font-weight: 600; }
+.role-form label span, .role-edit-form label span { font-size: .72rem; }
+.role-wide-field { grid-column: 1 / -1; }
+.role-form-actions { display: flex; grid-column: 1 / -1; gap: 8px; }
+.permission-picker { display: grid; gap: 12px; margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 9px; }
+.permission-picker legend { padding: 0 6px; color: #566873; font-size: .76rem; font-weight: 600; }
+.permission-group { display: grid; gap: 4px; }
+.permission-group .eyebrow { margin: 0; }
+.permission-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 2px 12px; }
+.permission-grid .check-label { font-size: .74rem; }
+.role-code { display: block; margin-top: 2px; color: #8a979e; font: .68rem ui-monospace, monospace; }
+.role-tag { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 999px; background: #e4f2ef; color: var(--teal-dark); font-size: .6rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.role-permissions { display: flex; flex-wrap: wrap; max-width: 320px; gap: 4px; }
+.role-permission { padding: 1px 6px; border-radius: 5px; background: #eef5f3; color: #46645c; font: .64rem ui-monospace, monospace; }
+.role-protected { align-self: center; color: #8a979e; font-size: .68rem; font-weight: 600; }
 .user-actions { display: flex; flex-wrap: wrap; gap: 7px; }
 .audit-filter-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: end; }
 .audit-filter-grid label { display: grid; gap: 6px; color: #566873; font-size: .76rem; font-weight: 600; }
@@ -193,6 +210,7 @@ input:disabled, select:disabled { color: #8c989e; background: #f4f6f7; }
   .topbar { padding: 0 22px; }
   .case-layout { grid-template-columns: minmax(0, 1fr) 280px; gap: 14px; }
   .create-user-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .role-form, .role-edit-form { grid-template-columns: 1fr; }
   .audit-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
