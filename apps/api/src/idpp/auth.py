@@ -28,7 +28,7 @@ PASSWORD_CHANGE_ALLOWED_PATHS = frozenset(
 class AuthenticatedActor:
     user_id: UUID
     username: str
-    role: UserRole
+    role: UserRole | str
     session_id: UUID
     session_token: str = field(repr=False)
 

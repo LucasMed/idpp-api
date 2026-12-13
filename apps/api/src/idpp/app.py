@@ -64,6 +64,7 @@ from idpp.models import (
     ReviewCaseStatus,
     User,
     UserRole,
+    role_code,
 )
 from idpp.provider_factory import build_invoice_extractor
 from idpp.schemas import (
@@ -1226,7 +1227,7 @@ def _public_user(user: User | AuthenticatedActor) -> dict[str, object]:
     return {
         "id": str(user.id if isinstance(user, User) else user.user_id),
         "username": user.username,
-        "role": user.role.value,
+        "role": role_code(user.role),
         "is_active": user.is_active if isinstance(user, User) else True,
         "must_change_password": (
             user.must_change_password if isinstance(user, User) else False

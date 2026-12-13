@@ -48,6 +48,8 @@ def engine() -> Iterator[Engine]:
 def clear_tables(engine: Engine) -> Iterator[None]:
     with engine.begin() as connection:
         for table in reversed(Base.metadata.sorted_tables):
+            if table.name in {"permissions", "role_permissions", "roles"}:
+                continue
             connection.execute(table.delete())
     yield
 
