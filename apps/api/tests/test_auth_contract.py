@@ -7,8 +7,51 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from starlette.testclient import TestClient
 
-from idpp.models import AuditEvent, AuthSession, User, UserRole
+from idpp.models import AuditEvent, AuthSession, Permission, Role, User, UserRole
+from idpp.security import hash_password
 from tests.conftest import create_test_user, csrf_headers, login
+
+
+def test_login_and_current_user_return_effective_role_permissions(
+    client: TestClient, engine
+) -> None:
+    with Session(engine) as session, session.begin():
+        read_all = session.get(Permission, "documents:read_all")
+        assert read_all is not None
+        role = Role(code="limited_viewer", name="Limited Viewer")
+        role.permissions.append(read_all)
+        session.add(role)
+        session.add(
+            User(
+                username="limited-viewer",
+                username_normalized="limited-viewer",
+                password_hash=hash_password("correct horse battery staple"),
+                role=role.code,
+                is_active=True,
+            )
+        )
+
+    csrf_response = client.get("/auth/login-csrf")
+    login_response = client.post(
+        "/auth/login",
+        json={"username": "limited-viewer", "password": "correct horse battery staple"},
+        headers={"X-CSRF-Token": csrf_response.json()["csrf_token"]},
+    )
+    current_user_response = client.get("/auth/me")
+
+    assert login_response.status_code == 200
+    assert login_response.json()["user"]["permissions"] == ["documents:read_all"]
+    assert current_user_response.status_code == 200
+    assert current_user_response.json()["permissions"] == ["documents:read_all"]
+
+    with Session(engine) as session, session.begin():
+        role = session.get(Role, "limited_viewer")
+        assert role is not None
+        role.is_active = False
+
+    inactive_role_response = client.get("/auth/me")
+    assert inactive_role_response.status_code == 200
+    assert inactive_role_response.json()["permissions"] == []
 
 
 def test_login_requires_pre_auth_csrf(client: TestClient, engine) -> None:

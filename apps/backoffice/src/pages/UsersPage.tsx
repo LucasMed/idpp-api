@@ -2,11 +2,12 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { apiGet, apiPatch, apiPost, errorMessage } from '../api'
 import StatusBadge from '../components/StatusBadge'
 import type { RoleDefinition, User, UserRole } from '../types'
+import { hasPermission, Permission } from '../utils'
 
 type CreatedUserResponse = User & { temporary_password?: string }
 type CreatedTemporaryPassword = { username: string; password: string }
 
-export default function UsersPage() {
+export default function UsersPage({ permissions }: { permissions: string[] }) {
   const [users, setUsers] = useState<User[]>([])
   const [roles, setRoles] = useState<RoleDefinition[]>([])
   const [draftNames, setDraftNames] = useState<Record<string, string>>({})
@@ -20,11 +21,14 @@ export default function UsersPage() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [temporaryPasswords, setTemporaryPasswords] = useState<Record<string, string>>({})
+  const canReadUsers = hasPermission({ permissions }, Permission.usersRead)
+  const canManageUsers = hasPermission({ permissions }, Permission.usersManage)
+  const canManageRoles = hasPermission({ permissions }, Permission.rolesManage)
 
   async function loadUsers() {
     const [userData, roleData] = await Promise.all([
-      apiGet<User[]>('/admin/users'),
-      apiGet<RoleDefinition[]>('/admin/roles'),
+      canReadUsers ? apiGet<User[]>('/admin/users') : Promise.resolve([]),
+      canManageRoles ? apiGet<RoleDefinition[]>('/admin/roles') : Promise.resolve([]),
     ])
     setUsers(userData)
     setRoles(roleData)
@@ -33,21 +37,26 @@ export default function UsersPage() {
   useEffect(() => {
     let active = true
     Promise.all([
-      apiGet<User[]>('/admin/users'),
-      apiGet<RoleDefinition[]>('/admin/roles'),
+      canReadUsers ? apiGet<User[]>('/admin/users') : Promise.resolve([]),
+      canManageRoles ? apiGet<RoleDefinition[]>('/admin/roles') : Promise.resolve([]),
     ])
       .then(([userData, roleData]) => {
         if (!active) return
         setUsers(userData)
         setRoles(roleData)
         setRole((current) => {
-          if (roleData.some((candidate) => candidate.code === current && candidate.is_active)) {
+          const assignable = roleData.filter(
+            (candidate) =>
+              candidate.is_active &&
+              candidate.permission_codes.every((code) => permissions.includes(code)),
+          )
+          if (assignable.some((candidate) => candidate.code === current)) {
             return current
           }
           const fallback =
-            roleData.find((candidate) => candidate.code === 'reviewer' && candidate.is_active) ??
-            roleData.find((candidate) => candidate.is_active && candidate.code !== 'admin') ??
-            roleData.find((candidate) => candidate.is_active)
+            assignable.find((candidate) => candidate.code === 'reviewer') ??
+            assignable.find((candidate) => candidate.code !== 'admin') ??
+            assignable.find((candidate) => candidate.code === 'admin')
           return fallback?.code ?? current
         })
       })
@@ -60,9 +69,14 @@ export default function UsersPage() {
     return () => {
       active = false
     }
-  }, [])
+  }, [canManageRoles, canReadUsers, permissions])
 
-  const assignableRoles = roles.filter((candidate) => candidate.is_active)
+  const assignableRoles = roles.filter(
+    (candidate) =>
+      candidate.is_active &&
+      candidate.permission_codes.every((code) => permissions.includes(code)),
+  )
+  const canCreateAccounts = canManageUsers && canManageRoles
 
   async function createUser(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -168,7 +182,7 @@ export default function UsersPage() {
       {error && <div className="notice notice-error">{error}</div>}
       {notice && <div className="notice notice-success">{notice}</div>}
 
-      <section className="panel">
+      {canCreateAccounts && <section className="panel">
         <p className="eyebrow">NEW ACCOUNT</p>
         <h2>Create a user</h2>
         <form className="create-user-form" onSubmit={createUser}>
@@ -209,7 +223,7 @@ export default function UsersPage() {
             {saving ? 'Saving…' : 'Create account'}
           </button>
         </form>
-      </section>
+      </section>}
 
       {createdTemporaryPassword && (
         <section className="panel" aria-live="polite">
@@ -231,7 +245,7 @@ export default function UsersPage() {
         </section>
       )}
 
-      <section className="panel">
+      {canReadUsers && <section className="panel">
         <div className="section-heading">
           <div><p className="eyebrow">DIRECTORY</p><h2>Platform users</h2></div>
           <span className="count-pill">{users.length} accounts</span>
@@ -246,14 +260,16 @@ export default function UsersPage() {
                   return (
                     <tr key={user.id}>
                       <td>
-                        <input
-                          aria-label={`Username for ${user.username}`}
-                          onChange={(event) => setDraftNames((current) => ({ ...current, [user.id]: event.target.value }))}
-                          value={nameDraft}
-                        />
+                        {canManageUsers ? (
+                          <input
+                            aria-label={`Username for ${user.username}`}
+                            onChange={(event) => setDraftNames((current) => ({ ...current, [user.id]: event.target.value }))}
+                            value={nameDraft}
+                          />
+                        ) : user.username}
                       </td>
                       <td>
-                        <select
+                        {canManageUsers && canManageRoles ? <select
                           aria-label={`Role for ${user.username}`}
                           disabled={saving}
                           onChange={(event) => void updateUser(user.id, { role: event.target.value as UserRole })}
@@ -267,11 +283,11 @@ export default function UsersPage() {
                           {!assignableRoles.some((candidate) => candidate.code === user.role) && (
                             <option value={user.role}>{user.role} (unavailable)</option>
                           )}
-                        </select>
+                        </select> : user.role}
                       </td>
                       <td><StatusBadge status={user.is_active ? 'active' : 'inactive'} /></td>
                       <td className="user-actions">
-                        {nameDraft.trim() !== user.username && (
+                        {canManageUsers && nameDraft.trim() !== user.username && (
                           <button
                             className="button button-secondary button-small"
                             disabled={saving || !nameDraft.trim()}
@@ -279,19 +295,19 @@ export default function UsersPage() {
                             type="button"
                           >Save name</button>
                         )}
-                        <button
+                        {canManageUsers && <button
                           className={user.is_active ? 'button button-danger button-small' : 'button button-secondary button-small'}
                           disabled={saving}
                           onClick={() => void updateUser(user.id, { is_active: !user.is_active })}
                           type="button"
-                        >{user.is_active ? 'Disable' : 'Enable'}</button>
-                        <button
+                        >{user.is_active ? 'Disable' : 'Enable'}</button>}
+                        {canManageUsers && <button
                           className="button button-secondary button-small"
                           disabled={saving}
                           onClick={() => void revokeSessions(user.id)}
                           type="button"
-                        >Revoke sessions</button>
-                        <input
+                        >Revoke sessions</button>}
+                        {canManageUsers && <input
                           aria-label={`Temporary password for ${user.username}`}
                           minLength={12}
                           onChange={(event) => setTemporaryPasswords((current) => ({
@@ -301,13 +317,13 @@ export default function UsersPage() {
                           placeholder="Temporary password"
                           type="password"
                           value={temporaryPasswords[user.id] ?? ''}
-                        />
-                        <button
+                        />}
+                        {canManageUsers && <button
                           className="button button-secondary button-small"
                           disabled={saving || (temporaryPasswords[user.id]?.trim().length ?? 0) < 12}
                           onClick={() => void resetPassword(user.id)}
                           type="button"
-                        >Reset password</button>
+                        >Reset password</button>}
                       </td>
                     </tr>
                   )
@@ -316,7 +332,7 @@ export default function UsersPage() {
             </table>
           </div>
         )}
-      </section>
+      </section>}
     </div>
   )
 }

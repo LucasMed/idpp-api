@@ -8,6 +8,10 @@ export interface User {
   must_change_password: boolean
 }
 
+export interface AuthenticatedUser extends User {
+  permissions: string[]
+}
+
 export interface RoleDefinition {
   code: string
   name: string

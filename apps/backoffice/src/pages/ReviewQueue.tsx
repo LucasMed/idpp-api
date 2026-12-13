@@ -2,14 +2,16 @@ import { useEffect, useMemo, useState } from 'react'
 import { apiGet, errorMessage } from '../api'
 import StatusBadge from '../components/StatusBadge'
 import type { DocumentSummary, ReviewCaseSummary } from '../types'
+import { hasPermission, Permission } from '../utils'
 import { formatDate } from '../utils'
 
 interface ReviewQueueProps {
   openCase: (caseId: string) => void
   currentUserId: string
+  permissions: string[]
 }
 
-export default function ReviewQueue({ openCase, currentUserId }: ReviewQueueProps) {
+export default function ReviewQueue({ openCase, currentUserId, permissions }: ReviewQueueProps) {
   const [cases, setCases] = useState<ReviewCaseSummary[]>([])
   const [documents, setDocuments] = useState<DocumentSummary[]>([])
   const [status, setStatus] = useState('active')
@@ -17,6 +19,7 @@ export default function ReviewQueue({ openCase, currentUserId }: ReviewQueueProp
   const [assignedOnly, setAssignedOnly] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const canReadDocuments = hasPermission({ permissions }, Permission.documentsReadAll)
 
   useEffect(() => {
     let active = true
@@ -29,7 +32,9 @@ export default function ReviewQueue({ openCase, currentUserId }: ReviewQueueProp
         if (assignedOnly) params.set('assigned_to_me', 'true')
         const [caseData, documentData] = await Promise.all([
           apiGet<ReviewCaseSummary[]>(`/review-cases?${params}`),
-          apiGet<DocumentSummary[]>('/documents?limit=100&offset=0'),
+          canReadDocuments
+            ? apiGet<DocumentSummary[]>('/documents?limit=100&offset=0')
+            : Promise.resolve([]),
         ])
         if (active) {
           setCases(caseData)
@@ -45,7 +50,7 @@ export default function ReviewQueue({ openCase, currentUserId }: ReviewQueueProp
     return () => {
       active = false
     }
-  }, [assignedOnly, status])
+  }, [assignedOnly, canReadDocuments, status])
 
   const documentById = useMemo(
     () => new Map(documents.map((document) => [document.document_id, document])),

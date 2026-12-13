@@ -2,15 +2,21 @@ import { useEffect, useState } from 'react'
 import { apiGet, errorMessage } from '../api'
 import StatusBadge from '../components/StatusBadge'
 import type { ProcessingRun, VerificationResult } from '../types'
-import { humanize } from '../utils'
+import { hasPermission, humanize, Permission } from '../utils'
 
 interface ProcessingRunPageProps {
   runId: string
   openRun: (runId: string) => void
   goBack: () => void
+  permissions: string[]
 }
 
-export default function ProcessingRunPage({ runId, openRun, goBack }: ProcessingRunPageProps) {
+export default function ProcessingRunPage({
+  runId,
+  openRun,
+  goBack,
+  permissions,
+}: ProcessingRunPageProps) {
   const [run, setRun] = useState<ProcessingRun | null>(null)
   const [verification, setVerification] = useState<VerificationResult | null>(null)
   const [error, setError] = useState('')
@@ -21,9 +27,9 @@ export default function ProcessingRunPage({ runId, openRun, goBack }: Processing
     async function load() {
       try {
         const data = await apiGet<ProcessingRun>(`/processing-runs/${runId}`)
-        const integrity = await apiGet<VerificationResult>(
-          `/processing-runs/${runId}/verification`,
-        )
+        const integrity = hasPermission({ permissions }, Permission.processingRunsVerify)
+          ? await apiGet<VerificationResult>(`/processing-runs/${runId}/verification`)
+          : null
         if (active) {
           setRun(data)
           setVerification(integrity)
@@ -38,7 +44,7 @@ export default function ProcessingRunPage({ runId, openRun, goBack }: Processing
     return () => {
       active = false
     }
-  }, [runId])
+  }, [permissions, runId])
 
   if (loading) return <p className="muted">Loading processing run…</p>
   if (!run) {
@@ -128,10 +134,11 @@ export default function ProcessingRunPage({ runId, openRun, goBack }: Processing
         </section>
       )}
 
+      {hasPermission({ permissions }, Permission.processingRunsVerify) && (
       <section className="panel">
         <p className="eyebrow">INTEGRITY AND TRACEABILITY</p>
         <h2>Snapshot verification</h2>
-        {verification && (
+      {verification && (
           <>
             <ul className="verification-list verification-grid">
               <Verification label="Extraction snapshot" value={verification.extraction_verified} />
@@ -146,6 +153,7 @@ export default function ProcessingRunPage({ runId, openRun, goBack }: Processing
           </>
         )}
       </section>
+      )}
     </div>
   )
 }

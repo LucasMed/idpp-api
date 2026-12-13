@@ -96,14 +96,16 @@ proxy.
 
 ## Workflows and access
 
-| Role | Main workflows |
+| Effective permissions | Main workflows |
 |---|---|
-| Submitter | Upload documents and review their own intake attempts. |
-| Reviewer | Work the review queue, inspect private documents, make versioned corrections, and verify processing integrity. |
-| Administrator | Reviewer workflows plus user and role management, account session revocation, temporary-password reset, and the administrative audit log. New reviewer/submitter accounts receive a generated password that is shown once and can be copied from the account-creation screen. |
+| `documents:upload`, `intake_attempts:read_own` | Upload documents and review their own intake attempts. |
+| `review_cases:read`, `documents:read_all`, `documents:correct`, `processing_runs:verify` | Work the review queue, inspect documents, make versioned corrections, and verify processing integrity. Each capability can be assigned independently. |
+| `users:read`, `users:manage`, `roles:manage`, `audit:read` | View/manage accounts, configure roles, and read the administrative audit log. New reviewer/submitter accounts receive a generated password that is shown once and can be copied from the account-creation screen. |
 
-The API enforces authorization. Frontend navigation only reflects the current
-role and is not an authorization boundary.
+The login response and `GET /auth/me` return the authenticated user's effective
+permission codes. The backoffice uses those codes to show permitted navigation
+and actions instead of inferring access from role names. The API remains the
+authorization boundary; frontend visibility is only a usability aid.
 
 ### Role and permission management
 

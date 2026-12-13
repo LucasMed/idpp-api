@@ -71,6 +71,12 @@ scripts:
         pm.test('session CSRF token captured', function () {
           pm.expect(!!pm.collectionVariables.get('csrf_token')).to.be.true;
         });
+        pm.test('effective permissions returned', function () {
+          pm.expect(body.user.permissions).to.be.an('array');
+          pm.expect(body.user.permissions.every(function (permission) {
+            return typeof permission === 'string';
+          })).to.be.true;
+        });
       }
     language: text/javascript
 order: 2000

@@ -13,9 +13,13 @@ scripts:
       if (pm.response.code === 200) {
         var body = pm.response.json();
         if (body.id) pm.collectionVariables.set('session_user_id', body.id);
-        pm.test('has username and role', function () {
+        pm.test('has username, role, and effective permissions', function () {
           pm.expect(body.username).to.be.a('string');
-          pm.expect(['admin', 'reviewer']).to.include(body.role);
+          pm.expect(body.role).to.be.a('string');
+          pm.expect(body.permissions).to.be.an('array');
+          pm.expect(body.permissions.every(function (permission) {
+            return typeof permission === 'string';
+          })).to.be.true;
         });
       }
     language: text/javascript

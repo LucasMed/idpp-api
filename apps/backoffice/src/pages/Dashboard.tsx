@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
 import { apiGet, errorMessage } from '../api'
 import StatusBadge from '../components/StatusBadge'
-import type { DocumentSummary, IntakeAttempt, ReviewCaseSummary, User } from '../types'
-import { formatDate } from '../utils'
+import type { AuthenticatedUser, DocumentSummary, IntakeAttempt, ReviewCaseSummary } from '../types'
+import { formatDate, hasPermission, Permission } from '../utils'
 
 interface DashboardProps {
-  user: User
+  user: AuthenticatedUser
   openQueue: () => void
   openUpload: () => void
 }
@@ -16,19 +16,26 @@ export default function Dashboard({ user, openQueue, openUpload }: DashboardProp
   const [attempts, setAttempts] = useState<IntakeAttempt[]>([])
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
+  const canReadOwnAttempts = hasPermission(user, Permission.intakeAttemptsReadOwn)
+  const canReadAllAttempts = hasPermission(user, Permission.intakeAttemptsReadAll)
+  const canReadDocuments = hasPermission(user, Permission.documentsReadAll)
+  const canReadCases = hasPermission(user, Permission.reviewCasesRead)
+  const submitterView = canReadOwnAttempts && !canReadAllAttempts && !canReadDocuments && !canReadCases
 
   useEffect(() => {
     let active = true
     async function load() {
       try {
         const [attemptData, documentData, caseData] = await Promise.all([
-          apiGet<IntakeAttempt[]>('/intake-attempts?limit=8'),
-          user.role === 'submitter'
-            ? Promise.resolve([])
-            : apiGet<DocumentSummary[]>('/documents?limit=8&offset=0'),
-          user.role === 'submitter'
-            ? Promise.resolve([])
-            : apiGet<ReviewCaseSummary[]>('/review-cases?limit=100'),
+          canReadOwnAttempts || canReadAllAttempts
+            ? apiGet<IntakeAttempt[]>('/intake-attempts?limit=8')
+            : Promise.resolve([]),
+          canReadDocuments
+            ? apiGet<DocumentSummary[]>('/documents?limit=8&offset=0')
+            : Promise.resolve([]),
+          canReadCases
+            ? apiGet<ReviewCaseSummary[]>('/review-cases?limit=100')
+            : Promise.resolve([]),
         ])
         if (active) {
           setAttempts(attemptData)
@@ -45,7 +52,7 @@ export default function Dashboard({ user, openQueue, openUpload }: DashboardProp
     return () => {
       active = false
     }
-  }, [user.role])
+  }, [canReadAllAttempts, canReadCases, canReadDocuments, canReadOwnAttempts])
 
   const activeCases = cases.filter((item) => item.status === 'open' || item.status === 'in_review')
   const needsReview = documents.filter((item) => item.latest_run?.status === 'needs_review').length
@@ -57,14 +64,18 @@ export default function Dashboard({ user, openQueue, openUpload }: DashboardProp
           <p className="eyebrow">OPERATIONS OVERVIEW</p>
           <h1>Good work starts with a clear queue.</h1>
           <p className="muted">
-            {user.role === 'submitter'
+            {submitterView
               ? 'Track your document submissions and send new invoices securely.'
-              : 'Review incoming invoices, resolve exceptions, and keep every decision traceable.'}
+              : canReadCases || canReadDocuments
+                ? 'Review incoming invoices, resolve exceptions, and keep every decision traceable.'
+                : 'Use your available workspace capabilities to process invoice intake.'}
           </p>
         </div>
-        <button className="button button-primary" onClick={openUpload} type="button">
-          Upload invoice
-        </button>
+        {hasPermission(user, Permission.documentsUpload) && (
+          <button className="button button-primary" onClick={openUpload} type="button">
+            Upload invoice
+          </button>
+        )}
       </section>
 
       {error && <div className="notice notice-error">{error}</div>}
@@ -72,7 +83,7 @@ export default function Dashboard({ user, openQueue, openUpload }: DashboardProp
         <p className="muted">Loading your workspace…</p>
       ) : (
         <>
-          {user.role === 'submitter' ? (
+          {submitterView ? (
             <section className="metric-grid metric-grid-two">
               <Metric label="Submissions" value={attempts.length} note="Recent intake activity" />
               <Metric
@@ -83,13 +94,18 @@ export default function Dashboard({ user, openQueue, openUpload }: DashboardProp
             </section>
           ) : (
             <section className="metric-grid">
-              <Metric label="Open cases" value={activeCases.length} note="Awaiting review" />
-              <Metric label="Needs review" value={needsReview} note="Latest documents" />
-              <Metric
-                label="Recently processed"
-                value={documents.length}
-                note="Latest document records"
-              />
+              {canReadCases && <Metric label="Open cases" value={activeCases.length} note="Awaiting review" />}
+              {canReadDocuments && <Metric label="Needs review" value={needsReview} note="Latest documents" />}
+              {canReadDocuments && (
+                <Metric
+                  label="Recently processed"
+                  value={documents.length}
+                  note="Latest document records"
+                />
+              )}
+              {canReadAllAttempts && (
+                <Metric label="Intake attempts" value={attempts.length} note="Recent intake activity" />
+              )}
             </section>
           )}
 
@@ -97,18 +113,26 @@ export default function Dashboard({ user, openQueue, openUpload }: DashboardProp
             <div className="section-heading">
               <div>
                 <p className="eyebrow">RECENT ACTIVITY</p>
-                <h2>{user.role === 'submitter' ? 'Your submissions' : 'Latest documents'}</h2>
+                <h2>
+                  {submitterView
+                    ? 'Your submissions'
+                    : canReadDocuments
+                      ? 'Latest documents'
+                      : 'Recent intake activity'}
+                </h2>
               </div>
-              {user.role !== 'submitter' && (
+              {canReadCases && (
                 <button className="button button-secondary" onClick={openQueue} type="button">
                   Open review queue
                 </button>
               )}
             </div>
-            {user.role === 'submitter' ? (
+            {submitterView || (!canReadDocuments && (canReadOwnAttempts || canReadAllAttempts)) ? (
               <AttemptList attempts={attempts} />
-            ) : (
+            ) : canReadDocuments ? (
               <DocumentList documents={documents} />
+            ) : (
+              <p className="empty-state">No overview data is available for this account.</p>
             )}
           </section>
         </>

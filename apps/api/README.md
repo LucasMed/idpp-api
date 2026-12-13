@@ -119,9 +119,9 @@ See [`../../.env.example`](../../.env.example) for the workspace's local-develop
 |---|---|---|---|
 | `GET` | `/healthz` | Public | Health check. |
 | `GET` | `/auth/login-csrf` | Public | Issues the pre-login CSRF token and nonce cookie. |
-| `POST` | `/auth/login` | Public + pre-login CSRF | Authenticates a user and creates a session. |
+| `POST` | `/auth/login` | Public + pre-login CSRF | Authenticates a user and creates a session. The returned `user` includes its effective `permissions` as permission-code strings. |
 | `GET` | `/auth/csrf` | Authenticated | Returns the CSRF token for the current session. |
-| `GET` | `/auth/me` | Authenticated | Returns the current user's public account details. |
+| `GET` | `/auth/me` | Authenticated | Returns the current user's public account details and effective `permissions` as permission-code strings, recalculated from the active assigned role. |
 | `POST` | `/auth/logout` | Authenticated + CSRF | Revokes the current session. |
 | `POST` | `/documents` | Authenticated + CSRF | Uploads a document, persists page text/evidence, validates structured invoice candidates, and returns field states with canonical hashes. Optional `channel` query parameter; the response includes `intake_attempt_id`. |
 | `POST` | `/processing-runs/{id}/corrections` | Authenticated + CSRF | Records a reviewer correction as a new versioned processing run. The correction is always applied on the latest run of the document, so successive corrections accumulate. Optional `source` is `human` (default) or `derived_accepted`; optional `expected_run_id` returns `409` when the document changed since it was loaded. |
