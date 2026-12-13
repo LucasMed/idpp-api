@@ -76,16 +76,20 @@ def get_current_actor(
 CurrentActor = Annotated[AuthenticatedActor, Depends(get_current_actor)]
 
 
-def permissions_for_actor(db: Session, actor: AuthenticatedActor) -> frozenset[str]:
+def permissions_for_role(db: Session, role: UserRole | str) -> frozenset[str]:
     statement = (
         select(role_permissions.c.permission_code)
         .join(Role, role_permissions.c.role_code == Role.code)
         .where(
-            role_permissions.c.role_code == role_code(actor.role),
+            role_permissions.c.role_code == role_code(role),
             Role.is_active.is_(True),
         )
     )
     return frozenset(db.scalars(statement).all())
+
+
+def permissions_for_actor(db: Session, actor: AuthenticatedActor) -> frozenset[str]:
+    return permissions_for_role(db, actor.role)
 
 
 def require_permission(

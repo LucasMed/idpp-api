@@ -3,7 +3,13 @@ import { apiPostForm, errorMessage } from '../api'
 import StatusBadge from '../components/StatusBadge'
 import type { UploadResult } from '../types'
 
-export default function UploadPage({ openRun }: { openRun: (runId: string) => void }) {
+export default function UploadPage({
+  openRun,
+  canReadProcessingRuns,
+}: {
+  openRun: (runId: string) => void
+  canReadProcessingRuns: boolean
+}) {
   const [file, setFile] = useState<File | null>(null)
   const [result, setResult] = useState<UploadResult | null>(null)
   const [error, setError] = useState('')
@@ -71,13 +77,13 @@ export default function UploadPage({ openRun }: { openRun: (runId: string) => vo
               <div><dt>Processing run</dt><dd>{result.processing_run_id}</dd></div>
               <div><dt>Validation result</dt><dd>{result.validation.outcome}</dd></div>
             </dl>
-            <button
+            {canReadProcessingRuns && <button
               className="button button-secondary"
               onClick={() => openRun(result.processing_run_id)}
               type="button"
             >
               View processing details
-            </button>
+            </button>}
           </section>
         )}
       </section>

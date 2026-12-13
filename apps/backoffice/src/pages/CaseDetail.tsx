@@ -7,12 +7,13 @@ import type {
   ValidationField,
   VerificationResult,
 } from '../types'
-import { formatDate, humanize } from '../utils'
+import { formatDate, hasPermission, humanize, Permission } from '../utils'
 
 interface CaseDetailProps {
   caseId: string
   currentUserId: string
   goBack: () => void
+  permissions: string[]
 }
 
 const fieldLabels: Record<InvoiceFieldName, string> = {
@@ -32,7 +33,12 @@ const fieldLabels: Record<InvoiceFieldName, string> = {
   legend: 'Legend',
 }
 
-export default function CaseDetail({ caseId, currentUserId, goBack }: CaseDetailProps) {
+export default function CaseDetail({
+  caseId,
+  currentUserId,
+  goBack,
+  permissions,
+}: CaseDetailProps) {
   const [detail, setDetail] = useState<CaseDetailData | null>(null)
   const [verification, setVerification] = useState<VerificationResult | null>(null)
   const [values, setValues] = useState<Partial<Record<InvoiceFieldName, string>>>({})
@@ -56,13 +62,13 @@ export default function CaseDetail({ caseId, currentUserId, goBack }: CaseDetail
     )
     setPreviewOpen(false)
     setVerification(
-      data.current_run
+      data.current_run && hasPermission({ permissions }, Permission.processingRunsVerify)
         ? await apiGet<VerificationResult>(
             `/processing-runs/${data.current_run.processing_run_id}/verification`,
           )
         : null,
     )
-  }, [caseId])
+  }, [caseId, permissions])
 
   useEffect(() => {
     let active = true
@@ -173,6 +179,11 @@ export default function CaseDetail({ caseId, currentUserId, goBack }: CaseDetail
 
   const document = detail.document
   const closed = detail.status === 'resolved' || detail.status === 'cancelled'
+  const canCorrect = hasPermission({ permissions }, Permission.documentsCorrect)
+  const canAssign = hasPermission({ permissions }, Permission.reviewCasesAssign)
+  const canCancel = hasPermission({ permissions }, Permission.reviewCasesCancel)
+  const canVerify = hasPermission({ permissions }, Permission.processingRunsVerify)
+  const canReadIssues = hasPermission({ permissions }, Permission.processingIssuesRead)
 
   return (
     <div className="page-stack">
@@ -202,7 +213,9 @@ export default function CaseDetail({ caseId, currentUserId, goBack }: CaseDetail
               <div><p className="eyebrow">SOURCE DOCUMENT</p><h2>Invoice preview</h2></div>
               <span className="muted">{document ? formatBytes(document.byte_size) : ''}</span>
             </div>
-            {document ? (
+          {document &&
+          (hasPermission({ permissions }, Permission.documentsReadAll) ||
+            hasPermission({ permissions }, Permission.documentsReadOwn)) ? (
               document.mime_type.startsWith('image/') ? (
                 <img
                   className="image-preview"
@@ -222,7 +235,7 @@ export default function CaseDetail({ caseId, currentUserId, goBack }: CaseDetail
           <section className="panel">
             <div className="section-heading">
               <div><p className="eyebrow">EXTRACTION REVIEW</p><h2>Invoice fields</h2></div>
-              {validation && <StatusBadge status={validation.outcome} />}
+            {validation && <StatusBadge status={validation.outcome} />}
             </div>
             {!validation?.fields.length ? (
               <p className="empty-state">No validated fields are available for this run.</p>
@@ -230,7 +243,7 @@ export default function CaseDetail({ caseId, currentUserId, goBack }: CaseDetail
               <div className="field-list">
                 {validation.fields.map((field) => (
                   <FieldEditor
-                    disabled={closed || saving || previewOpen}
+                    disabled={!canCorrect || closed || saving || previewOpen}
                     field={field}
                     key={field.field}
                     onChange={(value) => setValues((current) => ({ ...current, [field.field]: value }))}
@@ -240,12 +253,12 @@ export default function CaseDetail({ caseId, currentUserId, goBack }: CaseDetail
               </div>
             )}
 
-            {hasBlankCorrection && (
+            {canCorrect && hasBlankCorrection && (
               <p className="notice notice-error">
                 Corrections cannot be blank. Enter a value or restore the detected value.
               </p>
             )}
-            {changes.length > 0 && !previewOpen && !hasBlankCorrection && (
+            {canCorrect && changes.length > 0 && !previewOpen && !hasBlankCorrection && (
               <div className="action-row">
                 <span className="muted">{changes.length} unsaved correction(s)</span>
                 <button className="button button-primary" onClick={() => setPreviewOpen(true)} type="button">
@@ -253,7 +266,7 @@ export default function CaseDetail({ caseId, currentUserId, goBack }: CaseDetail
                 </button>
               </div>
             )}
-            {previewOpen && changes.length > 0 && (
+            {canCorrect && previewOpen && changes.length > 0 && (
               <div className="correction-preview">
                 <div className="section-heading">
                   <div><p className="eyebrow">CONFIRMATION</p><h3>Review corrections</h3></div>
@@ -311,36 +324,44 @@ export default function CaseDetail({ caseId, currentUserId, goBack }: CaseDetail
                   : 'Assigned to a reviewer'}
               </p>
             )}
-            <button
-              className="button button-secondary button-full"
-              disabled={closed || saving}
-              onClick={() => void assignToMe()}
-              type="button"
-            >
-              Assign to me
-            </button>
-            <button
-              className="button button-danger button-full"
-              disabled={closed || saving}
-              onClick={() => void cancelCase()}
-              type="button"
-            >
-              Cancel case
-            </button>
-            <p className="form-hint">Case actions are recorded in the audit history.</p>
+            {canAssign && (
+              <button
+                className="button button-secondary button-full"
+                disabled={closed || saving}
+                onClick={() => void assignToMe()}
+                type="button"
+              >
+                Assign to me
+              </button>
+            )}
+            {canCancel && (
+              <button
+                className="button button-danger button-full"
+                disabled={closed || saving}
+                onClick={() => void cancelCase()}
+                type="button"
+              >
+                Cancel case
+              </button>
+            )}
+            {(canAssign || canCancel) && (
+              <p className="form-hint">Case actions are recorded in the audit history.</p>
+            )}
           </section>
 
-          <section className="panel">
-            <p className="eyebrow">INTEGRITY</p>
-            <h2>Verification</h2>
-            {verification ? (
+          {canVerify && (
+            <section className="panel">
+              <p className="eyebrow">INTEGRITY</p>
+              <h2>Verification</h2>
+              {verification ? (
               <ul className="verification-list">
                 <VerificationItem label="Extraction snapshot" value={verification.extraction_verified} />
                 <VerificationItem label="Validation snapshot" value={verification.validation_verified} />
                 <VerificationItem label="Processing manifest" value={verification.manifest_verified} />
               </ul>
-            ) : <p className="muted">Verification is not available for this case.</p>}
-          </section>
+              ) : <p className="muted">Verification is not available for this case.</p>}
+            </section>
+          )}
 
           <section className="panel">
             <p className="eyebrow">AUDIT TRAIL</p>
@@ -369,7 +390,7 @@ export default function CaseDetail({ caseId, currentUserId, goBack }: CaseDetail
             )}
           </section>
 
-          {detail.issues.length > 0 && (
+          {canReadIssues && detail.issues.length > 0 && (
             <section className="panel">
               <p className="eyebrow">PROCESSING NOTES</p>
               <h2>Issues</h2>

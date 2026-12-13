@@ -7,7 +7,7 @@ import {
   setCsrfToken,
   setUnauthorizedHandler,
 } from './api'
-import type { DocumentSummary, User } from './types'
+import type { AuthenticatedUser, DocumentSummary } from './types'
 import CaseDetail from './pages/CaseDetail'
 import Dashboard from './pages/Dashboard'
 import ProcessingRunPage from './pages/ProcessingRunPage'
@@ -16,6 +16,7 @@ import UploadPage from './pages/UploadPage'
 import UsersPage from './pages/UsersPage'
 import RolesPage from './pages/RolesPage'
 import AuditLogPage from './pages/AuditLogPage'
+import { hasPermission, Permission } from './utils'
 import './App.css'
 
 type Route =
@@ -44,7 +45,7 @@ function navigate(route: Route): void {
 }
 
 function App() {
-  const [user, setUser] = useState<User | null>(null)
+  const [user, setUser] = useState<AuthenticatedUser | null>(null)
   const [route, setRoute] = useState<Route>(routeFromHash)
   const [authLoading, setAuthLoading] = useState(true)
   const [authError, setAuthError] = useState('')
@@ -62,7 +63,7 @@ function App() {
     let active = true
     async function restoreSession() {
       try {
-        const currentUser = await apiGet<User>('/auth/me')
+        const currentUser = await apiGet<AuthenticatedUser>('/auth/me')
         const csrf = await apiGet<{ csrf_token: string }>('/auth/csrf')
         if (active) {
           setCsrfToken(csrf.csrf_token)
@@ -100,17 +101,17 @@ function App() {
 
   useEffect(() => {
     if (!user) return
-    if (
-      user.role === 'submitter' &&
-      (['queue', 'documents', 'users', 'audit'].includes(route) || route.startsWith('case/'))
-    ) {
-      navigate('dashboard')
-    } else if (
-      user.role !== 'admin' &&
-      (route === 'users' || route === 'roles' || route === 'audit')
-    ) {
-      navigate('dashboard')
-    }
+    const allowed =
+      route === 'dashboard' ||
+      (route === 'queue' && hasPermission(user, Permission.reviewCasesRead)) ||
+      (route === 'documents' && hasPermission(user, Permission.documentsReadAll)) ||
+      (route === 'upload' && hasPermission(user, Permission.documentsUpload)) ||
+      (route === 'users' && hasPermission(user, Permission.usersRead)) ||
+      (route === 'roles' && hasPermission(user, Permission.rolesManage)) ||
+      (route === 'audit' && hasPermission(user, Permission.auditRead)) ||
+      (route.startsWith('case/') && hasPermission(user, Permission.reviewCasesRead)) ||
+      (route.startsWith('run/') && hasPermission(user, Permission.processingRunsRead))
+    if (!allowed) navigate('dashboard')
   }, [route, user])
 
   async function login(username: string, password: string) {
@@ -119,7 +120,7 @@ function App() {
     try {
       const loginCsrf = await apiGet<{ csrf_token: string }>('/auth/login-csrf')
       setCsrfToken(loginCsrf.csrf_token)
-      const response = await apiPost<{ user: User; csrf_token: string }>('/auth/login', {
+      const response = await apiPost<{ user: AuthenticatedUser; csrf_token: string }>('/auth/login', {
         username,
         password,
       })
@@ -164,19 +165,23 @@ function App() {
   const runId = route.startsWith('run/') ? route.slice('run/'.length) : ''
   const navItems: Array<{ route: Route; label: string; glyph: string }> = [
     { route: 'dashboard', label: 'Overview', glyph: 'O' },
-    ...(user.role === 'submitter'
-      ? []
-      : [
-          { route: 'queue' as const, label: 'Review queue', glyph: 'Q' },
-          { route: 'documents' as const, label: 'Documents', glyph: 'D' },
-        ]),
-    { route: 'upload', label: 'Upload document', glyph: '↑' },
-    ...(user.role === 'admin'
-      ? [
-          { route: 'users' as const, label: 'User management', glyph: 'U' },
-          { route: 'roles' as const, label: 'Roles & permissions', glyph: 'R' },
-          { route: 'audit' as const, label: 'Audit log', glyph: 'A' },
-        ]
+    ...(hasPermission(user, Permission.reviewCasesRead)
+      ? [{ route: 'queue' as const, label: 'Review queue', glyph: 'Q' }]
+      : []),
+    ...(hasPermission(user, Permission.documentsReadAll)
+      ? [{ route: 'documents' as const, label: 'Documents', glyph: 'D' }]
+      : []),
+    ...(hasPermission(user, Permission.documentsUpload)
+      ? [{ route: 'upload' as const, label: 'Upload document', glyph: '↑' }]
+      : []),
+    ...(hasPermission(user, Permission.usersRead)
+      ? [{ route: 'users' as const, label: 'User management', glyph: 'U' }]
+      : []),
+    ...(hasPermission(user, Permission.rolesManage)
+      ? [{ route: 'roles' as const, label: 'Roles & permissions', glyph: 'R' }]
+      : []),
+    ...(hasPermission(user, Permission.auditRead)
+      ? [{ route: 'audit' as const, label: 'Audit log', glyph: 'A' }]
       : []),
   ]
 
@@ -225,18 +230,48 @@ function App() {
             <Dashboard user={user} openQueue={() => navigate('queue')} openUpload={() => navigate('upload')} />
           )}
           {route === 'queue' && (
-            <ReviewQueue currentUserId={user.id} openCase={(id) => navigate(`case/${id}`)} />
+            <ReviewQueue
+              currentUserId={user.id}
+              openCase={(id) => navigate(`case/${id}`)}
+              permissions={user.permissions}
+            />
           )}
-          {route === 'documents' && <DocumentsPage openRun={(id) => navigate(`run/${id}`)} />}
-          {route === 'upload' && <UploadPage openRun={(id) => navigate(`run/${id}`)} />}
-          {route === 'users' && user.role === 'admin' && <UsersPage />}
-          {route === 'roles' && user.role === 'admin' && <RolesPage />}
-          {route === 'audit' && user.role === 'admin' && <AuditLogPage />}
-          {caseId && <CaseDetail caseId={caseId} currentUserId={user.id} goBack={() => navigate('queue')} />}
+          {route === 'documents' && (
+            <DocumentsPage
+              canReadProcessingRuns={hasPermission(user, Permission.processingRunsRead)}
+              openRun={(id) => navigate(`run/${id}`)}
+            />
+          )}
+          {route === 'upload' && (
+            <UploadPage
+              canReadProcessingRuns={hasPermission(user, Permission.processingRunsRead)}
+              openRun={(id) => navigate(`run/${id}`)}
+            />
+          )}
+          {route === 'users' && <UsersPage permissions={user.permissions} />}
+          {route === 'roles' && <RolesPage />}
+          {route === 'audit' && <AuditLogPage />}
+          {caseId && (
+            <CaseDetail
+              caseId={caseId}
+              currentUserId={user.id}
+              goBack={() => navigate('queue')}
+              permissions={user.permissions}
+            />
+          )}
           {runId && (
             <ProcessingRunPage
-              goBack={() => navigate(user.role === 'submitter' ? 'upload' : 'documents')}
+              goBack={() =>
+                navigate(
+                  hasPermission(user, Permission.documentsReadAll)
+                    ? 'documents'
+                    : hasPermission(user, Permission.documentsUpload)
+                      ? 'upload'
+                      : 'dashboard',
+                )
+              }
               openRun={(id) => navigate(`run/${id}`)}
+              permissions={user.permissions}
               runId={runId}
             />
           )}
@@ -265,7 +300,7 @@ function PasswordChangeScreen({
   user,
   onChanged,
 }: {
-  user: User
+  user: AuthenticatedUser
   onChanged: () => void
 }) {
   const [currentPassword, setCurrentPassword] = useState('')
@@ -331,7 +366,13 @@ function PasswordChangeScreen({
   )
 }
 
-function DocumentsPage({ openRun }: { openRun: (runId: string) => void }) {
+function DocumentsPage({
+  openRun,
+  canReadProcessingRuns,
+}: {
+  openRun: (runId: string) => void
+  canReadProcessingRuns: boolean
+}) {
   const [documents, setDocuments] = useState<DocumentSummary[]>([])
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -361,7 +402,15 @@ function DocumentsPage({ openRun }: { openRun: (runId: string) => void }) {
       </section>
       <section className="panel">
         {error && <div className="notice notice-error">{error}</div>}
-        {loading ? <p className="muted">Loading documents…</p> : <DocumentTable documents={documents} openRun={openRun} />}
+        {loading ? (
+          <p className="muted">Loading documents…</p>
+        ) : (
+          <DocumentTable
+            canReadProcessingRuns={canReadProcessingRuns}
+            documents={documents}
+            openRun={openRun}
+          />
+        )}
       </section>
     </div>
   )
@@ -370,9 +419,11 @@ function DocumentsPage({ openRun }: { openRun: (runId: string) => void }) {
 function DocumentTable({
   documents,
   openRun,
+  canReadProcessingRuns,
 }: {
   documents: DocumentSummary[]
   openRun: (runId: string) => void
+  canReadProcessingRuns: boolean
 }) {
   if (!documents.length) return <p className="empty-state">No documents have been processed yet.</p>
   return (
@@ -389,7 +440,7 @@ function DocumentTable({
               <td>{document.has_corrections ? (document.ai_value_modified ? 'AI value modified' : 'Recorded') : '—'}</td>
               <td>{new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(document.created_at))}</td>
               <td>
-                {document.latest_run && (
+                {canReadProcessingRuns && document.latest_run && (
                   <button
                     className="button button-secondary button-small"
                     onClick={() => openRun(document.latest_run!.processing_run_id)}

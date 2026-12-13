@@ -30,6 +30,7 @@ from idpp.auth import (
     login_csrf_is_valid,
     new_session_record,
     permissions_for_actor,
+    permissions_for_role,
     require_csrf,
     require_permission,
 )
@@ -211,7 +212,7 @@ def create_app(
             samesite="strict",
         )
         return {
-            "user": _public_user(user),
+            "user": _authenticated_user(user, permissions_for_role(db, user.role)),
             "csrf_token": csrf_token_for_session(
                 raw_token, settings.csrf_secret.get_secret_value()
             ),
@@ -229,7 +230,10 @@ def create_app(
     @app.get("/auth/me")
     def get_current_user(actor: CurrentActor, db: DbSession) -> dict[str, object]:
         user = db.get(User, actor.user_id)
-        return _public_user(user) if user is not None else _public_user(actor)
+        return _authenticated_user(
+            user if user is not None else actor,
+            permissions_for_actor(db, actor),
+        )
 
     @app.post(
         "/documents",
@@ -1573,6 +1577,16 @@ def _public_user(user: User | AuthenticatedActor) -> dict[str, object]:
         "role": role_code(user.role),
         "is_active": user.is_active if isinstance(user, User) else True,
         "must_change_password": (user.must_change_password if isinstance(user, User) else False),
+    }
+
+
+def _authenticated_user(
+    user: User | AuthenticatedActor,
+    permissions: frozenset[str],
+) -> dict[str, object]:
+    return {
+        **_public_user(user),
+        "permissions": sorted(permissions),
     }
 
 
