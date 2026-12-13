@@ -336,6 +336,197 @@ def test_role_update_requires_admin_permission_and_csrf(engine, client) -> None:
         assert target.name == "Update Target"
 
 
+def test_admin_can_create_and_update_user_with_active_custom_role(engine, client) -> None:
+    create_test_user(engine, "custom-role-admin", role=UserRole.ADMIN)
+    login(client, "custom-role-admin")
+    create_role_response = client.post(
+        "/admin/roles",
+        headers=csrf_headers(client),
+        json={
+            "code": "document_specialist",
+            "name": "Document Specialist",
+            "permission_codes": ["documents:read_all"],
+        },
+    )
+    assert create_role_response.status_code == 201
+
+    create_user_response = client.post(
+        "/admin/users",
+        headers=csrf_headers(client),
+        json={
+            "username": "custom-role-user",
+            "role": "document_specialist",
+        },
+    )
+    assert create_user_response.status_code == 201
+    assert create_user_response.json()["role"] == "document_specialist"
+    assert create_user_response.json()["must_change_password"] is True
+    assert len(create_user_response.json()["temporary_password"]) >= 12
+
+    existing_submitter = create_test_user(
+        engine,
+        "existing-submitter-for-custom-role",
+        role=UserRole.SUBMITTER,
+    )
+    update_user_response = client.patch(
+        f"/admin/users/{existing_submitter.id}",
+        headers=csrf_headers(client),
+        json={"role": "document_specialist"},
+    )
+    assert update_user_response.status_code == 200
+    assert update_user_response.json()["role"] == "document_specialist"
+
+
+def test_user_assignment_rejects_inactive_or_unknown_custom_role(engine, client) -> None:
+    create_test_user(engine, "custom-role-validation-admin", role=UserRole.ADMIN)
+    login(client, "custom-role-validation-admin")
+    with Session(engine) as session:
+        inactive_role = Role(
+            code="inactive_custom_role",
+            name="Inactive Custom Role",
+            is_active=False,
+        )
+        session.add(inactive_role)
+        session.commit()
+
+    inactive_response = client.post(
+        "/admin/users",
+        headers=csrf_headers(client),
+        json={"username": "inactive-role-user", "role": "inactive_custom_role"},
+    )
+    unknown_response = client.post(
+        "/admin/users",
+        headers=csrf_headers(client),
+        json={"username": "unknown-role-user", "role": "missing_custom_role"},
+    )
+    inactive_update_response = client.patch(
+        f"/admin/users/{create_test_user(engine, 'inactive-role-target').id}",
+        headers=csrf_headers(client),
+        json={"role": "inactive_custom_role"},
+    )
+
+    assert inactive_response.status_code == 422
+    assert unknown_response.status_code == 422
+    assert inactive_update_response.status_code == 422
+
+
+def test_reactivating_user_requires_active_role(engine, client) -> None:
+    create_test_user(engine, "reactivation-admin", role=UserRole.ADMIN)
+    login(client, "reactivation-admin")
+    create_role_response = client.post(
+        "/admin/roles",
+        headers=csrf_headers(client),
+        json={
+            "code": "deactivated_custom_role",
+            "name": "Deactivated Custom Role",
+            "permission_codes": ["documents:read_all"],
+        },
+    )
+    assert create_role_response.status_code == 201
+
+    create_user_response = client.post(
+        "/admin/users",
+        headers=csrf_headers(client),
+        json={"username": "deactivated-role-holder", "role": "deactivated_custom_role"},
+    )
+    assert create_user_response.status_code == 201
+    user_id = create_user_response.json()["id"]
+
+    deactivate_user_response = client.patch(
+        f"/admin/users/{user_id}",
+        headers=csrf_headers(client),
+        json={"is_active": False},
+    )
+    deactivate_role_response = client.patch(
+        "/admin/roles/deactivated_custom_role",
+        headers=csrf_headers(client),
+        json={"is_active": False},
+    )
+    reactivate_user_response = client.patch(
+        f"/admin/users/{user_id}",
+        headers=csrf_headers(client),
+        json={"is_active": True},
+    )
+
+    assert deactivate_user_response.status_code == 200
+    assert deactivate_role_response.status_code == 200
+    assert reactivate_user_response.status_code == 422
+    assert reactivate_user_response.json()["detail"] == "Role is inactive."
+
+
+def test_user_manager_cannot_grant_roles_with_unheld_permissions(engine, client) -> None:
+    _create_role_user(engine, "account-manager", {PermissionCode.USERS_MANAGE})
+    with Session(engine) as session:
+        manager = session.scalar(select(User).where(User.username == "account-manager"))
+        assert manager is not None
+        manager_id = manager.id
+    login(client, "account-manager")
+
+    promote_response = client.patch(
+        f"/admin/users/{manager_id}",
+        headers=csrf_headers(client),
+        json={"role": "admin"},
+    )
+    create_admin_response = client.post(
+        "/admin/users",
+        headers=csrf_headers(client),
+        json={
+            "username": "escalated-admin",
+            "role": "admin",
+            "password": "escalated admin password",
+        },
+    )
+    assign_reviewer_response = client.patch(
+        f"/admin/users/{create_test_user(engine, 'escalation-target', role=UserRole.SUBMITTER).id}",
+        headers=csrf_headers(client),
+        json={"role": "reviewer"},
+    )
+    roles_response = client.get("/admin/roles")
+
+    forbidden_detail = "Cannot assign a role that grants permissions you do not hold."
+    assert promote_response.status_code == 403
+    assert promote_response.json()["detail"] == forbidden_detail
+    assert create_admin_response.status_code == 403
+    assert create_admin_response.json()["detail"] == forbidden_detail
+    assert assign_reviewer_response.status_code == 403
+    assert assign_reviewer_response.json()["detail"] == forbidden_detail
+    assert roles_response.status_code == 403
+    with Session(engine) as session:
+        manager_after = session.get(User, manager_id)
+        assert manager_after is not None
+        assert role_code(manager_after.role) == "custom_account_manager"
+        escalated = session.scalar(
+            select(User).where(User.username_normalized == "escalated-admin")
+        )
+        assert escalated is None
+
+
+def test_admin_can_still_grant_administrator_role(engine, client) -> None:
+    create_test_user(engine, "grant-admin", role=UserRole.ADMIN)
+    login(client, "grant-admin")
+
+    create_response = client.post(
+        "/admin/users",
+        headers=csrf_headers(client),
+        json={
+            "username": "second-admin",
+            "role": "admin",
+            "password": "second administrator password",
+        },
+    )
+    assert create_response.status_code == 201
+    assert create_response.json()["role"] == "admin"
+
+    target = create_test_user(engine, "promoted-submitter", role=UserRole.SUBMITTER)
+    promote_response = client.patch(
+        f"/admin/users/{target.id}",
+        headers=csrf_headers(client),
+        json={"role": "admin"},
+    )
+    assert promote_response.status_code == 200
+    assert promote_response.json()["role"] == "admin"
+
+
 def test_role_permissions_migration_preserves_existing_user_role(engine) -> None:
     with Session(engine) as session:
         user = User(

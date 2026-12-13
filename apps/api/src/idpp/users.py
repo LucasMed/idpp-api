@@ -9,8 +9,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from idpp.audit import SystemActor, append_audit_event
-from idpp.auth import AuthenticatedActor
-from idpp.models import USERNAME_UNIQUE_CONSTRAINT, AuthSession, User, UserRole, role_code
+from idpp.auth import AuthenticatedActor, permissions_for_actor
+from idpp.models import USERNAME_UNIQUE_CONSTRAINT, AuthSession, Role, User, UserRole, role_code
 from idpp.schemas import UserCreateInput, UserUpdateInput
 from idpp.security import hash_password
 
@@ -28,6 +28,18 @@ class LastActiveAdministrator(Exception):
 
 
 class InitialAdministratorAlreadyExists(Exception):
+    pass
+
+
+class RoleNotFound(Exception):
+    pass
+
+
+class InactiveRole(Exception):
+    pass
+
+
+class RoleAssignmentForbidden(Exception):
     pass
 
 
@@ -60,12 +72,37 @@ def user_snapshot(user: User) -> UserSnapshot:
     )
 
 
+def resolve_active_role(session: Session, code: str) -> Role:
+    role = session.scalar(select(Role).where(Role.code == code).with_for_update())
+    if role is None:
+        raise RoleNotFound
+    if not role.is_active:
+        raise InactiveRole
+    return role
+
+
+def ensure_actor_can_grant_role(
+    session: Session,
+    *,
+    actor: AuthenticatedActor | SystemActor,
+    role: Role,
+) -> None:
+    """Reject grants that would confer permissions the actor does not hold."""
+    if isinstance(actor, SystemActor):
+        return
+    granted_permissions = {permission.code for permission in role.permissions}
+    if not granted_permissions.issubset(permissions_for_actor(session, actor)):
+        raise RoleAssignmentForbidden
+
+
 def create_user(
     session: Session,
     *,
     data: UserCreateInput,
     actor: AuthenticatedActor | SystemActor,
 ) -> User:
+    target_role = resolve_active_role(session, data.role)
+    ensure_actor_can_grant_role(session, actor=actor, role=target_role)
     username, username_normalized = normalize_username(data.username)
     if session.scalar(select(User.id).where(User.username_normalized == username_normalized)):
         raise UsernameAlreadyExists
@@ -76,7 +113,7 @@ def create_user(
         password_hash=hash_password(data.password),
         role=data.role,
         is_active=True,
-        must_change_password=data.role in {UserRole.REVIEWER, UserRole.SUBMITTER},
+        must_change_password=data.role != UserRole.ADMIN,
     )
     session.add(user)
     _flush_with_username_conflict_translation(session)
@@ -108,7 +145,7 @@ def create_initial_admin(
         raise InitialAdministratorAlreadyExists
     return create_user(
         session,
-        data=UserCreateInput(username=username, password=password, role=UserRole.ADMIN),
+        data=UserCreateInput(username=username, password=password, role=role_code(UserRole.ADMIN)),
         actor=SystemActor(name="bootstrap_admin"),
     )
 
@@ -138,17 +175,28 @@ def update_user(
         if duplicate:
             raise UsernameAlreadyExists
 
-    new_role = data.role if "role" in data.model_fields_set and data.role is not None else user.role
+    new_role = (
+        data.role
+        if "role" in data.model_fields_set and data.role is not None
+        else role_code(user.role)
+    )
     new_is_active = (
         data.is_active
         if "is_active" in data.model_fields_set and data.is_active is not None
         else user.is_active
     )
+    role_assigned = "role" in data.model_fields_set
+    reactivating = new_is_active and not user.is_active
+    if role_assigned or reactivating:
+        target_role = resolve_active_role(session, new_role)
+        grants_new_role = role_assigned and new_role != role_code(user.role)
+        if grants_new_role or reactivating:
+            ensure_actor_can_grant_role(session, actor=actor, role=target_role)
 
     removes_active_admin = (
-        user.role is UserRole.ADMIN
+        role_code(user.role) == UserRole.ADMIN
         and user.is_active
-        and (new_role is not UserRole.ADMIN or not new_is_active)
+        and (new_role != UserRole.ADMIN or not new_is_active)
     )
     if removes_active_admin:
         active_admin_ids = list(
