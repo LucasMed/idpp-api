@@ -1,20 +1,132 @@
 from __future__ import annotations
 
 from pathlib import Path
+from uuid import NAMESPACE_URL, uuid5
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import delete, inspect, text
+from sqlalchemy import delete, inspect, select, text
 from sqlalchemy.orm import Session
 
-from idpp.models import Permission, Role, User, UserRole, role_code, role_permissions
+from idpp.models import AuditEvent, Permission, Role, User, UserRole, role_code, role_permissions
 from idpp.permissions import (
     BUILTIN_ROLE_PERMISSION_CODES,
     PERMISSION_CATALOG,
     PermissionCode,
 )
 from idpp.security import hash_password
-from tests.conftest import create_test_user, login
+from tests.conftest import create_test_user, csrf_headers, login
+
+
+def test_admin_can_list_role_catalog_and_create_audited_role(engine, client) -> None:
+    create_test_user(engine, "role-admin", role=UserRole.ADMIN)
+    login(client, "role-admin")
+
+    permissions_response = client.get("/admin/permissions")
+    roles_response = client.get("/admin/roles")
+    create_response = client.post(
+        "/admin/roles",
+        headers=csrf_headers(client),
+        json={
+            "code": "custom_reviewer",
+            "name": "Custom Reviewer",
+            "description": "Reviews assigned documents.",
+            "permission_codes": ["documents:read_all", "review_cases:read"],
+        },
+    )
+
+    assert permissions_response.status_code == 200
+    assert len(permissions_response.json()) == len(PERMISSION_CATALOG)
+    assert roles_response.status_code == 200
+    assert {role["code"] for role in roles_response.json()} >= {
+        "admin",
+        "reviewer",
+        "submitter",
+    }
+    assert create_response.status_code == 201
+    assert create_response.json() == {
+        "code": "custom_reviewer",
+        "name": "Custom Reviewer",
+        "description": "Reviews assigned documents.",
+        "is_system": False,
+        "is_active": True,
+        "permission_codes": ["documents:read_all", "review_cases:read"],
+    }
+    duplicate_response = client.post(
+        "/admin/roles",
+        headers=csrf_headers(client),
+        json={
+            "code": "custom_reviewer",
+            "name": "Custom Reviewer",
+            "description": "Reviews assigned documents.",
+            "permission_codes": ["documents:read_all", "review_cases:read"],
+        },
+    )
+    assert duplicate_response.status_code == 409
+
+    with Session(engine) as session:
+        event = session.scalar(select(AuditEvent).where(AuditEvent.event_type == "role_created"))
+        assert event is not None
+        assert event.target_type == "role"
+        assert event.target_id == uuid5(NAMESPACE_URL, "idpp:role:custom_reviewer")
+        assert event.details == {
+            "code": "custom_reviewer",
+            "name": "Custom Reviewer",
+            "permission_codes": ["documents:read_all", "review_cases:read"],
+        }
+
+
+def test_role_creation_rejects_unknown_permissions_and_requires_csrf(engine, client) -> None:
+    create_test_user(engine, "role-admin-validation", role=UserRole.ADMIN)
+    login(client, "role-admin-validation")
+    payload = {
+        "code": "custom_operator",
+        "name": "Custom Operator",
+        "description": None,
+        "permission_codes": ["not:a_permission"],
+    }
+
+    missing_csrf_response = client.post("/admin/roles", json=payload)
+    invalid_permission_response = client.post(
+        "/admin/roles",
+        headers=csrf_headers(client),
+        json=payload,
+    )
+    payload["code"] = "custom_role_manager"
+    payload["permission_codes"] = ["roles:manage"]
+    protected_permission_response = client.post(
+        "/admin/roles",
+        headers=csrf_headers(client),
+        json=payload,
+    )
+
+    assert missing_csrf_response.status_code == 403
+    assert invalid_permission_response.status_code == 422
+    assert protected_permission_response.status_code == 422
+    with Session(engine) as session:
+        assert session.get(Role, "custom_operator") is None
+        assert session.get(Role, "custom_role_manager") is None
+
+
+def test_non_admin_cannot_read_or_create_roles(client, engine) -> None:
+    create_test_user(engine, "role-reviewer", role=UserRole.REVIEWER)
+    login(client, "role-reviewer")
+
+    listing_response = client.get("/admin/roles")
+    create_response = client.post(
+        "/admin/roles",
+        headers=csrf_headers(client),
+        json={
+            "code": "unauthorized_role",
+            "name": "Unauthorized Role",
+            "permission_codes": [],
+        },
+    )
+
+    assert listing_response.status_code == 403
+    assert create_response.status_code == 403
+    with Session(engine) as session:
+        assert session.get(Role, "unauthorized_role") is None
 
 
 def test_role_permissions_migration_preserves_existing_user_role(engine) -> None:
