@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
@@ -11,7 +12,8 @@ from sqlalchemy.orm import Session
 
 from idpp.config import Settings
 from idpp.db import DbSession
-from idpp.models import AuthSession, User, UserRole
+from idpp.models import AuthSession, Role, User, UserRole, role_code, role_permissions
+from idpp.permissions import PermissionCode
 from idpp.security import (
     csrf_token_for_login,
     csrf_token_for_session,
@@ -74,22 +76,27 @@ def get_current_actor(
 CurrentActor = Annotated[AuthenticatedActor, Depends(get_current_actor)]
 
 
-def require_admin(actor: CurrentActor) -> AuthenticatedActor:
-    if actor.role is not UserRole.ADMIN:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN)
-    return actor
+def permissions_for_actor(db: Session, actor: AuthenticatedActor) -> frozenset[str]:
+    statement = (
+        select(role_permissions.c.permission_code)
+        .join(Role, role_permissions.c.role_code == Role.code)
+        .where(
+            role_permissions.c.role_code == role_code(actor.role),
+            Role.is_active.is_(True),
+        )
+    )
+    return frozenset(db.scalars(statement).all())
 
 
-AdminActor = Annotated[AuthenticatedActor, Depends(require_admin)]
+def require_permission(
+    permission_code: PermissionCode,
+) -> Callable[..., AuthenticatedActor]:
+    def permission_dependency(actor: CurrentActor, db: DbSession) -> AuthenticatedActor:
+        if permission_code.value not in permissions_for_actor(db, actor):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN)
+        return actor
 
-
-def require_reviewer(actor: CurrentActor) -> AuthenticatedActor:
-    if actor.role is not UserRole.REVIEWER and actor.role is not UserRole.ADMIN:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN)
-    return actor
-
-
-ReviewerActor = Annotated[AuthenticatedActor, Depends(require_reviewer)]
+    return permission_dependency
 
 
 def require_csrf(

@@ -24,13 +24,13 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from idpp.audit import append_audit_event
 from idpp.auth import (
-    AdminActor,
     AuthenticatedActor,
     CurrentActor,
-    ReviewerActor,
     login_csrf_is_valid,
     new_session_record,
+    permissions_for_actor,
     require_csrf,
+    require_permission,
 )
 from idpp.backoffice import document_corrections, document_run_history, list_processed_documents
 from idpp.config import Settings
@@ -66,6 +66,7 @@ from idpp.models import (
     UserRole,
     role_code,
 )
+from idpp.permissions import PermissionCode
 from idpp.provider_factory import build_invoice_extractor
 from idpp.schemas import (
     AdminUserCreateInput,
@@ -230,7 +231,10 @@ def create_app(
     def upload_document(
         request: Request,
         file: Annotated[UploadFile, File()],
-        actor: CurrentActor,
+        actor: Annotated[
+            AuthenticatedActor,
+            Depends(require_permission(PermissionCode.DOCUMENTS_UPLOAD)),
+        ],
         _csrf: Annotated[None, Depends(require_csrf)],
         db: DbSession,
         channel: Annotated[IntakeChannel, Query()] = IntakeChannel.WEB,
@@ -309,7 +313,10 @@ def create_app(
     def correct_invoice_field_endpoint(
         run_id: UUID,
         payload: InvoiceCorrectionInput,
-        actor: CurrentActor,
+        actor: Annotated[
+            AuthenticatedActor,
+            Depends(require_permission(PermissionCode.DOCUMENTS_CORRECT)),
+        ],
         _csrf: Annotated[None, Depends(require_csrf)],
         db: DbSession,
     ) -> dict[str, object]:
@@ -375,7 +382,10 @@ def create_app(
     def correct_invoice_fields_endpoint(
         run_id: UUID,
         payload: InvoiceCorrectionsInput,
-        actor: CurrentActor,
+        actor: Annotated[
+            AuthenticatedActor,
+            Depends(require_permission(PermissionCode.DOCUMENTS_CORRECT)),
+        ],
         _csrf: Annotated[None, Depends(require_csrf)],
         db: DbSession,
     ) -> dict[str, object]:
@@ -438,7 +448,10 @@ def create_app(
     @app.get("/processing-runs/{run_id}")
     def get_processing_run(
         run_id: UUID,
-        actor: CurrentActor,
+        actor: Annotated[
+            AuthenticatedActor,
+            Depends(require_permission(PermissionCode.PROCESSING_RUNS_READ)),
+        ],
         db: DbSession,
     ) -> dict[str, object]:
         run = db.get(ProcessingRun, run_id)
@@ -471,7 +484,10 @@ def create_app(
     @app.get("/processing-runs/{run_id}/verification")
     def verify_processing_run(
         run_id: UUID,
-        actor: CurrentActor,
+        actor: Annotated[
+            AuthenticatedActor,
+            Depends(require_permission(PermissionCode.PROCESSING_RUNS_VERIFY)),
+        ],
         db: DbSession,
     ) -> dict[str, object]:
         run = db.get(ProcessingRun, run_id)
@@ -571,7 +587,10 @@ def create_app(
 
     @app.get("/admin/audit-events")
     def list_audit_events(
-        actor: AdminActor,
+        actor: Annotated[
+            AuthenticatedActor,
+            Depends(require_permission(PermissionCode.AUDIT_READ)),
+        ],
         db: DbSession,
         actor_user_id: Annotated[str | None, Query()] = None,
         target_type: Annotated[str | None, Query()] = None,
@@ -644,7 +663,10 @@ def create_app(
 
     @app.get("/admin/users")
     def list_users(
-        actor: AdminActor,
+        actor: Annotated[
+            AuthenticatedActor,
+            Depends(require_permission(PermissionCode.USERS_READ)),
+        ],
         db: DbSession,
     ) -> list[dict[str, object]]:
         users = db.scalars(select(User).order_by(User.username_normalized)).all()
@@ -653,7 +675,10 @@ def create_app(
     @app.post("/admin/users", status_code=status.HTTP_201_CREATED)
     def create_account(
         payload: AdminUserCreateInput,
-        actor: AdminActor,
+        actor: Annotated[
+            AuthenticatedActor,
+            Depends(require_permission(PermissionCode.USERS_MANAGE)),
+        ],
         _csrf: Annotated[None, Depends(require_csrf)],
         db: DbSession,
     ) -> dict[str, object]:
@@ -698,7 +723,10 @@ def create_app(
     def modify_account(
         user_id: UUID,
         payload: UserUpdateInput,
-        actor: AdminActor,
+        actor: Annotated[
+            AuthenticatedActor,
+            Depends(require_permission(PermissionCode.USERS_MANAGE)),
+        ],
         _csrf: Annotated[None, Depends(require_csrf)],
         db: DbSession,
     ) -> dict[str, object]:
@@ -729,7 +757,10 @@ def create_app(
     @app.post("/admin/users/{user_id}/revoke-sessions")
     def revoke_user_sessions(
         user_id: UUID,
-        actor: AdminActor,
+        actor: Annotated[
+            AuthenticatedActor,
+            Depends(require_permission(PermissionCode.USERS_MANAGE)),
+        ],
         _csrf: Annotated[None, Depends(require_csrf)],
         db: DbSession,
     ) -> dict[str, object]:
@@ -763,7 +794,10 @@ def create_app(
     def reset_user_password(
         user_id: UUID,
         payload: PasswordResetInput,
-        actor: AdminActor,
+        actor: Annotated[
+            AuthenticatedActor,
+            Depends(require_permission(PermissionCode.USERS_MANAGE)),
+        ],
         _csrf: Annotated[None, Depends(require_csrf)],
         db: DbSession,
     ) -> dict[str, object]:
@@ -803,7 +837,10 @@ def create_app(
 
     @app.get("/documents")
     def list_documents(
-        actor: ReviewerActor,
+        actor: Annotated[
+            AuthenticatedActor,
+            Depends(require_permission(PermissionCode.DOCUMENTS_READ_ALL)),
+        ],
         db: DbSession,
         limit: Annotated[int, Query(ge=1, le=100)] = 50,
         offset: Annotated[int, Query(ge=0)] = 0,
@@ -817,10 +854,14 @@ def create_app(
         request: Request,
         db: DbSession,
     ) -> StreamingResponse:
+        actor_permissions = permissions_for_actor(db, actor)
+        can_read_all = PermissionCode.DOCUMENTS_READ_ALL.value in actor_permissions
+        can_read_own = PermissionCode.DOCUMENTS_READ_OWN.value in actor_permissions
+        if not can_read_all and not can_read_own:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN)
+
         document = db.get(Document, document_id)
-        if document is None or (
-            actor.role is UserRole.SUBMITTER and document.uploaded_by_user_id != actor.user_id
-        ):
+        if document is None or (not can_read_all and document.uploaded_by_user_id != actor.user_id):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Document not found.",
@@ -847,8 +888,14 @@ def create_app(
         status_filter: Annotated[str | None, Query(alias="status")] = None,
         limit: Annotated[int, Query(ge=1, le=100)] = 50,
     ) -> list[dict[str, object]]:
+        actor_permissions = permissions_for_actor(db, actor)
+        can_read_all = PermissionCode.INTAKE_ATTEMPTS_READ_ALL.value in actor_permissions
+        can_read_own = PermissionCode.INTAKE_ATTEMPTS_READ_OWN.value in actor_permissions
+        if not can_read_all and not can_read_own:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN)
+
         statement = select(IntakeAttempt)
-        if actor.role is UserRole.SUBMITTER:
+        if not can_read_all:
             statement = statement.where(IntakeAttempt.submitted_by_user_id == actor.user_id)
         if status_filter is not None:
             statement = statement.where(IntakeAttempt.status == status_filter)
@@ -863,10 +910,14 @@ def create_app(
         actor: CurrentActor,
         db: DbSession,
     ) -> dict[str, object]:
+        actor_permissions = permissions_for_actor(db, actor)
+        can_read_all = PermissionCode.INTAKE_ATTEMPTS_READ_ALL.value in actor_permissions
+        can_read_own = PermissionCode.INTAKE_ATTEMPTS_READ_OWN.value in actor_permissions
+        if not can_read_all and not can_read_own:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN)
+
         attempt = db.get(IntakeAttempt, attempt_id)
-        if attempt is None or (
-            actor.role is UserRole.SUBMITTER and attempt.submitted_by_user_id != actor.user_id
-        ):
+        if attempt is None or (not can_read_all and attempt.submitted_by_user_id != actor.user_id):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Intake attempt not found.",
@@ -876,7 +927,10 @@ def create_app(
     @app.get("/processing-runs/{run_id}/issues")
     def list_processing_issues(
         run_id: UUID,
-        actor: ReviewerActor,
+        actor: Annotated[
+            AuthenticatedActor,
+            Depends(require_permission(PermissionCode.PROCESSING_ISSUES_READ)),
+        ],
         db: DbSession,
     ) -> list[dict[str, object]]:
         if db.get(ProcessingRun, run_id) is None:
@@ -893,7 +947,10 @@ def create_app(
 
     @app.get("/review-cases")
     def list_review_cases(
-        actor: ReviewerActor,
+        actor: Annotated[
+            AuthenticatedActor,
+            Depends(require_permission(PermissionCode.REVIEW_CASES_READ)),
+        ],
         db: DbSession,
         status_filter: Annotated[str | None, Query(alias="status")] = None,
         assigned_to_me: Annotated[bool, Query()] = False,
@@ -910,7 +967,10 @@ def create_app(
     @app.get("/review-cases/{case_id}")
     def get_review_case(
         case_id: UUID,
-        actor: ReviewerActor,
+        actor: Annotated[
+            AuthenticatedActor,
+            Depends(require_permission(PermissionCode.REVIEW_CASES_READ)),
+        ],
         db: DbSession,
     ) -> dict[str, object]:
         case = db.get(ReviewCase, case_id)
@@ -967,7 +1027,10 @@ def create_app(
     @app.post("/review-cases/{case_id}/assign", status_code=status.HTTP_200_OK)
     def assign_review_case(
         case_id: UUID,
-        actor: ReviewerActor,
+        actor: Annotated[
+            AuthenticatedActor,
+            Depends(require_permission(PermissionCode.REVIEW_CASES_ASSIGN)),
+        ],
         _csrf: Annotated[None, Depends(require_csrf)],
         db: DbSession,
     ) -> dict[str, object]:
@@ -1003,7 +1066,10 @@ def create_app(
     def resolve_review_case(
         case_id: UUID,
         payload: ReviewCaseResolveInput,
-        actor: ReviewerActor,
+        actor: Annotated[
+            AuthenticatedActor,
+            Depends(require_permission(PermissionCode.REVIEW_CASES_RESOLVE)),
+        ],
         _csrf: Annotated[None, Depends(require_csrf)],
         db: DbSession,
     ) -> dict[str, object]:
@@ -1053,7 +1119,10 @@ def create_app(
     def reopen_review_case(
         case_id: UUID,
         payload: ReviewCaseReopenInput,
-        actor: ReviewerActor,
+        actor: Annotated[
+            AuthenticatedActor,
+            Depends(require_permission(PermissionCode.REVIEW_CASES_REOPEN)),
+        ],
         _csrf: Annotated[None, Depends(require_csrf)],
         db: DbSession,
     ) -> dict[str, object]:
@@ -1102,7 +1171,10 @@ def create_app(
     @app.post("/review-cases/{case_id}/cancel", status_code=status.HTTP_200_OK)
     def cancel_review_case(
         case_id: UUID,
-        actor: ReviewerActor,
+        actor: Annotated[
+            AuthenticatedActor,
+            Depends(require_permission(PermissionCode.REVIEW_CASES_CANCEL)),
+        ],
         _csrf: Annotated[None, Depends(require_csrf)],
         db: DbSession,
     ) -> dict[str, object]:
