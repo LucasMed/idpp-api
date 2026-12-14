@@ -10,7 +10,8 @@ from sqlalchemy.orm import Session
 
 from idpp.audit import SystemActor, append_audit_event
 from idpp.auth import AuthenticatedActor, permissions_for_actor
-from idpp.models import USERNAME_UNIQUE_CONSTRAINT, AuthSession, Role, User, UserRole, role_code
+from idpp.domain.enums import UserRole, role_code
+from idpp.models import USERNAME_UNIQUE_CONSTRAINT, AuthSession, Role, User
 from idpp.schemas import UserCreateInput, UserUpdateInput
 from idpp.security import hash_password
 

@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from idpp.audit import append_audit_event
 from idpp.auth import AuthenticatedActor
+from idpp.domain.enums import ProcessingRunKind, ProcessingRunStatus
 from idpp.invoice_extraction import ExtractionOutcome, InvoiceFieldName
 from idpp.invoice_validation import (
     VALIDATION_CANONICALIZATION_VERSION,
@@ -25,8 +26,6 @@ from idpp.models import (
     ExtractedField,
     ExtractedTax,
     ProcessingRun,
-    ProcessingRunKind,
-    ProcessingRunStatus,
     ValidationResult,
 )
 

@@ -138,9 +138,7 @@ def test_new_accounts_require_temporary_password_change_by_role(
         assert "temporary_password" not in response.json()
 
     listed_user = next(
-        user
-        for user in client.get("/admin/users").json()
-        if user["id"] == response.json()["id"]
+        user for user in client.get("/admin/users").json() if user["id"] == response.json()["id"]
     )
     assert "temporary_password" not in listed_user
 
@@ -158,9 +156,7 @@ def test_new_accounts_require_temporary_password_change_by_role(
     assert login_response.status_code == 200
     assert login_response.json()["user"]["must_change_password"] is must_change_password
     assert "temporary_password" not in login_response.json()["user"]
-    assert user_client.get("/intake-attempts").status_code == (
-        403 if must_change_password else 200
-    )
+    assert user_client.get("/intake-attempts").status_code == (403 if must_change_password else 200)
     if must_change_password:
         change = user_client.post(
             "/auth/change-password",

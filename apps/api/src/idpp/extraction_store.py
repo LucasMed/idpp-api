@@ -9,6 +9,7 @@ from uuid import uuid4
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from idpp.domain.enums import ProcessingRunStatus
 from idpp.extraction import (
     EvidenceFragmentData,
     ExtractionMethod,
@@ -19,7 +20,6 @@ from idpp.models import (
     EvidenceFragment,
     ExtractedPage,
     ProcessingRun,
-    ProcessingRunStatus,
 )
 
 EXTRACTION_CANONICALIZATION_VERSION = "invoice-extraction-v1"

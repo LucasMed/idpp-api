@@ -38,6 +38,13 @@ from idpp.backoffice import document_corrections, document_run_history, list_pro
 from idpp.config import Settings
 from idpp.db import DbSession, build_engine, build_session_factory
 from idpp.documents import ingest_document
+from idpp.domain.enums import (
+    IntakeChannel,
+    ProcessingRunStatus,
+    ReviewCaseStatus,
+    UserRole,
+    role_code,
+)
 from idpp.extraction import DocumentExtractor, ExtractionRuntimeUnavailable
 from idpp.extraction_store import ExtractionPersistenceError, verify_extraction_snapshot
 from idpp.intake import (
@@ -58,17 +65,12 @@ from idpp.models import (
     AuthSession,
     Document,
     IntakeAttempt,
-    IntakeChannel,
     Permission,
     ProcessingIssue,
     ProcessingRun,
-    ProcessingRunStatus,
     ReviewCase,
-    ReviewCaseStatus,
     Role,
     User,
-    UserRole,
-    role_code,
 )
 from idpp.permissions import PERMISSION_CATALOG, PermissionCode
 from idpp.provider_factory import build_invoice_extractor
@@ -719,9 +721,11 @@ def create_app(
                 detail="A role with this code or name already exists.",
             )
 
-        permissions = db.scalars(
-            select(Permission).where(Permission.code.in_(payload.permission_codes))
-        ).all()
+        permissions = list(
+            db.scalars(
+                select(Permission).where(Permission.code.in_(payload.permission_codes))
+            ).all()
+        )
         if {permission.code for permission in permissions} != set(payload.permission_codes):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -815,9 +819,11 @@ def create_app(
                     detail="Only the built-in admin role may have roles:manage.",
                 )
 
-            permissions = db.scalars(
-                select(Permission).where(Permission.code.in_(payload.permission_codes))
-            ).all()
+            permissions = list(
+                db.scalars(
+                    select(Permission).where(Permission.code.in_(payload.permission_codes))
+                ).all()
+            )
             if {permission.code for permission in permissions} != requested_codes:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
