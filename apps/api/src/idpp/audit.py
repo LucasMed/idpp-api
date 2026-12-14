@@ -7,7 +7,8 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from idpp.auth import AuthenticatedActor
-from idpp.models import ActorType, AuditEvent
+from idpp.domain.enums import ActorType
+from idpp.models import AuditEvent
 
 
 @dataclass(frozen=True)

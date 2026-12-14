@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from idpp.audit import append_audit_event
 from idpp.auth import AuthenticatedActor
 from idpp.db import register_rollback_cleanup
+from idpp.domain.enums import ProcessingRunKind, ProcessingRunStatus
 from idpp.extraction import DocumentExtractor
 from idpp.extraction_store import load_extraction, persist_extraction
 from idpp.invoice_extraction import (
@@ -18,7 +19,7 @@ from idpp.invoice_extraction import (
     review_invoice_extraction,
 )
 from idpp.invoice_validation import InvoiceValidation, validate_invoice_result
-from idpp.models import Document, ProcessingRun, ProcessingRunKind, ProcessingRunStatus
+from idpp.models import Document, ProcessingRun
 from idpp.storage import DocumentStorage
 from idpp.validation_store import persist_validation
 

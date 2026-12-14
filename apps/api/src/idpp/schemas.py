@@ -6,8 +6,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from idpp.domain.enums import UserRole
 from idpp.invoice_extraction import InvoiceFieldName
-from idpp.models import UserRole
 
 
 class StrictInput(BaseModel):

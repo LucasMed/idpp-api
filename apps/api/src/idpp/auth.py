@@ -12,7 +12,8 @@ from sqlalchemy.orm import Session
 
 from idpp.config import Settings
 from idpp.db import DbSession
-from idpp.models import AuthSession, Role, User, UserRole, role_code, role_permissions
+from idpp.domain.enums import UserRole, role_code
+from idpp.models import AuthSession, Role, User, role_permissions
 from idpp.permissions import PermissionCode
 from idpp.security import (
     csrf_token_for_login,

@@ -9,22 +9,24 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from idpp.domain.enums import (
+    IntakeAttemptStatus,
+    IntakeChannel,
+    IntakeStage,
+    ProcessingIssueSeverity,
+    ProcessingIssueStage,
+    ReviewCaseStatus,
+    ReviewPriority,
+)
 from idpp.extraction import ExtractionRuntimeUnavailable
 from idpp.extraction_store import ExtractionPersistenceError
 from idpp.invoice_extraction import ExtractionOutcome, InvoiceExtractionResult
 from idpp.invoice_validation import InvoiceValidation
 from idpp.models import (
     IntakeAttempt,
-    IntakeAttemptStatus,
-    IntakeChannel,
-    IntakeStage,
     ProcessingIssue,
-    ProcessingIssueSeverity,
-    ProcessingIssueStage,
     ProcessingRun,
     ReviewCase,
-    ReviewCaseStatus,
-    ReviewPriority,
 )
 from idpp.storage import (
     DocumentTooLarge,
