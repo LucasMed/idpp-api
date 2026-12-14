@@ -721,9 +721,11 @@ def create_app(
                 detail="A role with this code or name already exists.",
             )
 
-        permissions = db.scalars(
-            select(Permission).where(Permission.code.in_(payload.permission_codes))
-        ).all()
+        permissions = list(
+            db.scalars(
+                select(Permission).where(Permission.code.in_(payload.permission_codes))
+            ).all()
+        )
         if {permission.code for permission in permissions} != set(payload.permission_codes):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -817,9 +819,11 @@ def create_app(
                     detail="Only the built-in admin role may have roles:manage.",
                 )
 
-            permissions = db.scalars(
-                select(Permission).where(Permission.code.in_(payload.permission_codes))
-            ).all()
+            permissions = list(
+                db.scalars(
+                    select(Permission).where(Permission.code.in_(payload.permission_codes))
+                ).all()
+            )
             if {permission.code for permission in permissions} != requested_codes:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
