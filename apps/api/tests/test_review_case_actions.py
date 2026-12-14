@@ -278,9 +278,7 @@ def test_reviewer_can_resolve_and_reopen_an_open_case(engine, tmp_path) -> None:
     with Session(engine) as session:
         events = session.scalars(
             select(AuditEvent).where(
-                AuditEvent.event_type.in_(
-                    ["review_case_resolved", "review_case_reopened"]
-                )
+                AuditEvent.event_type.in_(["review_case_resolved", "review_case_reopened"])
             )
         ).all()
     assert {event.event_type for event in events} == {
@@ -308,17 +306,23 @@ def test_manual_actions_require_csrf_and_reviewer_role(engine, tmp_path) -> None
         "expected_updated_at": case["updated_at"],
     }
 
-    assert client.post(
-        f"/review-cases/{case['id']}/resolve",
-        json=payload,
-    ).status_code == 403
+    assert (
+        client.post(
+            f"/review-cases/{case['id']}/resolve",
+            json=payload,
+        ).status_code
+        == 403
+    )
 
     login(client, "action-csrf-submitter")
-    assert client.post(
-        f"/review-cases/{case['id']}/resolve",
-        json=payload,
-        headers=csrf_headers(client),
-    ).status_code == 403
+    assert (
+        client.post(
+            f"/review-cases/{case['id']}/resolve",
+            json=payload,
+            headers=csrf_headers(client),
+        ).status_code
+        == 403
+    )
     client.close()
 
 

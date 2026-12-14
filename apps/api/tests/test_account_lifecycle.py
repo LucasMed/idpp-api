@@ -95,9 +95,7 @@ def test_admin_can_revoke_and_reset_password(
             stored.password_hash,
             "new sufficiently strong password",
         )
-        events = session.scalars(
-            select(AuditEvent).where(AuditEvent.target_id == target.id)
-        ).all()
+        events = session.scalars(select(AuditEvent).where(AuditEvent.target_id == target.id)).all()
     assert {event.event_type for event in events} >= {
         "user_sessions_revoked",
         "user_password_reset",
