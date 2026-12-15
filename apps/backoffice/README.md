@@ -75,6 +75,7 @@ Run these from `apps/backoffice/`:
 | `npm run dev` | Start the Vite development server. |
 | `npm run typecheck` | Run the TypeScript project check. |
 | `npm run lint` | Lint the React and TypeScript source. |
+| `npm test` | Run the Vitest test suite once. |
 | `npm run build` | Type-check and create production assets in `dist/`. |
 | `npm run preview` | Preview the production build locally. |
 
