@@ -1,17 +1,26 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 
-from idpp.audit import append_audit_event
+from idpp.application.use_cases.review_cases import (
+    AssignCase,
+    CancelCase,
+    ReopenCase,
+    ResolveCase,
+    ReviewCaseNotFound,
+    ReviewCaseTransitionError,
+    StaleReviewCase,
+)
 from idpp.auth import AuthenticatedActor, require_csrf, require_permission
 from idpp.backoffice import document_corrections, document_run_history
 from idpp.db import DbSession
-from idpp.domain.enums import ReviewCaseStatus
+from idpp.infrastructure.persistence.audit import SqlAlchemyAuditLog
+from idpp.infrastructure.persistence.review_cases import SqlAlchemyReviewCaseRepository
+from idpp.infrastructure.security import SystemClock
 from idpp.interfaces.http.presenters import _processing_issue_payload, _review_case_payload
 from idpp.invoice_validation import validation_payload
 from idpp.models import Document, ProcessingIssue, ProcessingRun, ReviewCase, User
@@ -113,32 +122,22 @@ def assign_review_case(
     _csrf: Annotated[None, Depends(require_csrf)],
     db: DbSession,
 ) -> dict[str, object]:
-    case = db.get(ReviewCase, case_id)
-    if case is None:
+    use_case = AssignCase(
+        cases=SqlAlchemyReviewCaseRepository(db),
+        audit=SqlAlchemyAuditLog(db),
+    )
+    try:
+        case = use_case.execute(actor, case_id)
+    except ReviewCaseNotFound as error:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Review case not found.",
-        )
-    if case.status is ReviewCaseStatus.RESOLVED or case.status is ReviewCaseStatus.CANCELLED:
+        ) from error
+    except ReviewCaseTransitionError as error:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="A closed review case cannot be assigned.",
-        )
-    case.assigned_reviewer_user_id = actor.user_id
-    if case.status is ReviewCaseStatus.OPEN:
-        case.status = ReviewCaseStatus.IN_REVIEW
-    append_audit_event(
-        db,
-        actor=actor,
-        event_type="review_case_assigned",
-        target_type="review_case",
-        target_id=case.id,
-        details={
-            "document_id": str(case.document_id),
-            "assigned_reviewer_user_id": str(actor.user_id),
-        },
-    )
-    db.flush()
+            detail=str(error),
+        ) from error
     return _review_case_payload(case)
 
 
@@ -153,46 +152,35 @@ def resolve_review_case(
     _csrf: Annotated[None, Depends(require_csrf)],
     db: DbSession,
 ) -> dict[str, object]:
-    case = db.get(ReviewCase, case_id)
-    if case is None:
+    use_case = ResolveCase(
+        cases=SqlAlchemyReviewCaseRepository(db),
+        audit=SqlAlchemyAuditLog(db),
+        clock=SystemClock(),
+    )
+    try:
+        case = use_case.execute(
+            actor,
+            case_id,
+            resolution_code=payload.resolution_code,
+            note=payload.note,
+            expected_run_id=payload.expected_run_id,
+            expected_updated_at=payload.expected_updated_at,
+        )
+    except ReviewCaseNotFound as error:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Review case not found.",
-        )
-    if (
-        payload.expected_run_id != case.current_run_id
-        or payload.expected_updated_at != case.updated_at
-    ):
+        ) from error
+    except StaleReviewCase as error:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="The review case changed since it was loaded. Reload and try again.",
-        )
-    if case.status not in {ReviewCaseStatus.OPEN, ReviewCaseStatus.IN_REVIEW}:
+        ) from error
+    except ReviewCaseTransitionError as error:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Only open or in-review cases can be resolved.",
-        )
-
-    case.status = ReviewCaseStatus.RESOLVED
-    case.resolution_code = payload.resolution_code
-    case.resolution_note = payload.note.strip() if payload.note else None
-    case.reopen_reason = None
-    case.reopen_note = None
-    case.resolved_at = datetime.now(UTC)
-    append_audit_event(
-        db,
-        actor=actor,
-        event_type="review_case_resolved",
-        target_type="review_case",
-        target_id=case.id,
-        details={
-            "document_id": str(case.document_id),
-            "current_run_id": str(case.current_run_id),
-            "resolution_code": case.resolution_code,
-            "note": case.resolution_note,
-        },
-    )
-    db.flush()
+            detail=str(error),
+        ) from error
     return _review_case_payload(case)
 
 
@@ -207,46 +195,34 @@ def reopen_review_case(
     _csrf: Annotated[None, Depends(require_csrf)],
     db: DbSession,
 ) -> dict[str, object]:
-    case = db.get(ReviewCase, case_id)
-    if case is None:
+    use_case = ReopenCase(
+        cases=SqlAlchemyReviewCaseRepository(db),
+        audit=SqlAlchemyAuditLog(db),
+    )
+    try:
+        case = use_case.execute(
+            actor,
+            case_id,
+            reason=payload.reason,
+            note=payload.note,
+            expected_run_id=payload.expected_run_id,
+            expected_updated_at=payload.expected_updated_at,
+        )
+    except ReviewCaseNotFound as error:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Review case not found.",
-        )
-    if (
-        payload.expected_run_id != case.current_run_id
-        or payload.expected_updated_at != case.updated_at
-    ):
+        ) from error
+    except StaleReviewCase as error:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="The review case changed since it was loaded. Reload and try again.",
-        )
-    if case.status is not ReviewCaseStatus.RESOLVED:
+        ) from error
+    except ReviewCaseTransitionError as error:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Only resolved cases can be reopened.",
-        )
-
-    case.status = ReviewCaseStatus.OPEN
-    case.resolution_code = None
-    case.resolution_note = None
-    case.resolved_at = None
-    case.reopen_reason = payload.reason
-    case.reopen_note = payload.note.strip() if payload.note else None
-    append_audit_event(
-        db,
-        actor=actor,
-        event_type="review_case_reopened",
-        target_type="review_case",
-        target_id=case.id,
-        details={
-            "document_id": str(case.document_id),
-            "current_run_id": str(case.current_run_id),
-            "reason": case.reopen_reason,
-            "note": case.reopen_note,
-        },
-    )
-    db.flush()
+            detail=str(error),
+        ) from error
     return _review_case_payload(case)
 
 
@@ -260,29 +236,20 @@ def cancel_review_case(
     _csrf: Annotated[None, Depends(require_csrf)],
     db: DbSession,
 ) -> dict[str, object]:
-    case = db.get(ReviewCase, case_id)
-    if case is None:
+    use_case = CancelCase(
+        cases=SqlAlchemyReviewCaseRepository(db),
+        audit=SqlAlchemyAuditLog(db),
+    )
+    try:
+        case = use_case.execute(actor, case_id)
+    except ReviewCaseNotFound as error:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Review case not found.",
-        )
-    if case.status is ReviewCaseStatus.RESOLVED or case.status is ReviewCaseStatus.CANCELLED:
+        ) from error
+    except ReviewCaseTransitionError as error:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="The review case is already closed.",
-        )
-    case.status = ReviewCaseStatus.CANCELLED
-    case.resolution_code = "cancelled_by_reviewer"
-    case.resolution_note = None
-    case.reopen_reason = None
-    case.reopen_note = None
-    append_audit_event(
-        db,
-        actor=actor,
-        event_type="review_case_cancelled",
-        target_type="review_case",
-        target_id=case.id,
-        details={"document_id": str(case.document_id)},
-    )
-    db.flush()
+            detail=str(error),
+        ) from error
     return _review_case_payload(case)

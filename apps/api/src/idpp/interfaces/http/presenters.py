@@ -10,6 +10,7 @@ from idpp.application.actors import AuthenticatedActor
 from idpp.application.use_cases.auth.results import AuthenticatedUserView
 from idpp.config import Settings
 from idpp.domain.enums import role_code
+from idpp.domain.review_case import ReviewCase as ReviewCaseEntity
 from idpp.models import AuditEvent, IntakeAttempt, ProcessingIssue, ReviewCase, Role, User
 
 
@@ -91,7 +92,7 @@ def _processing_issue_payload(issue: ProcessingIssue) -> dict[str, object]:
     }
 
 
-def _review_case_payload(case: ReviewCase) -> dict[str, object]:
+def _review_case_payload(case: ReviewCase | ReviewCaseEntity) -> dict[str, object]:
     return {
         "id": str(case.id),
         "document_id": str(case.document_id),
