@@ -72,7 +72,8 @@ def build_documents_router(max_upload_bytes: int) -> APIRouter:
             document, run, invoice_result, validation = ingest_document(
                 db,
                 storage=storage,
-                upload=file,
+                filename=file.filename,
+                source=file.file,
                 actor=actor,
                 max_upload_bytes=request.app.state.settings.max_upload_bytes,
                 extractor=request.app.state.document_extractor,

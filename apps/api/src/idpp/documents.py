@@ -1,12 +1,12 @@
 from __future__ import annotations
 
+from typing import BinaryIO
 from uuid import uuid4
 
-from fastapi import UploadFile
 from sqlalchemy.orm import Session
 
+from idpp.application.actors import AuthenticatedActor
 from idpp.audit import append_audit_event
-from idpp.auth import AuthenticatedActor
 from idpp.db import register_rollback_cleanup
 from idpp.domain.enums import ProcessingRunKind, ProcessingRunStatus
 from idpp.extraction import DocumentExtractor
@@ -28,7 +28,8 @@ def ingest_document(
     session: Session,
     *,
     storage: DocumentStorage,
-    upload: UploadFile,
+    filename: str | None,
+    source: BinaryIO,
     actor: AuthenticatedActor,
     max_upload_bytes: int,
     extractor: DocumentExtractor,
@@ -37,8 +38,8 @@ def ingest_document(
     document_id = uuid4()
     stored = storage.put(
         document_id=document_id,
-        original_filename=upload.filename,
-        source=upload.file,
+        original_filename=filename,
+        source=source,
         max_bytes=max_upload_bytes,
     )
     register_rollback_cleanup(
@@ -49,7 +50,7 @@ def ingest_document(
     document = Document(
         id=document_id,
         storage_key=stored.storage_key,
-        original_filename=upload.filename or "",
+        original_filename=filename or "",
         byte_size=stored.byte_size,
         mime_type=stored.mime_type,
         sha256=stored.sha256,
