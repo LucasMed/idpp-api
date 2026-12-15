@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from idpp.audit import SystemActor, append_audit_event
 from idpp.auth import AuthenticatedActor, permissions_for_actor
 from idpp.domain.enums import UserRole, role_code
+from idpp.domain.identity import normalize_username
 from idpp.models import USERNAME_UNIQUE_CONSTRAINT, AuthSession, Role, User
 from idpp.schemas import UserCreateInput, UserUpdateInput
 from idpp.security import hash_password
@@ -50,18 +51,6 @@ class UserSnapshot:
     username: str
     role: UserRole | str
     is_active: bool
-
-
-def normalize_username(username: str) -> tuple[str, str]:
-    display_name = username.strip()
-    normalized = display_name.casefold()
-    if "\x00" in normalized:
-        raise ValueError("Username cannot contain NUL.")
-    if not normalized or len(normalized) > 120:
-        raise ValueError("Username must contain between 1 and 120 characters.")
-    if any(character.isspace() for character in normalized):
-        raise ValueError("Username cannot contain whitespace.")
-    return display_name, normalized
 
 
 def user_snapshot(user: User) -> UserSnapshot:

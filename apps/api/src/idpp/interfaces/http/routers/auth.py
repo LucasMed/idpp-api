@@ -1,36 +1,45 @@
 from __future__ import annotations
 
 import secrets
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
-from sqlalchemy import select, update
 
-from idpp.audit import append_audit_event
+from idpp.application.use_cases.auth import (
+    ChangePassword,
+    GetCurrentUser,
+    InvalidCredentials,
+    InvalidCurrentPassword,
+    Login,
+    Logout,
+)
 from idpp.auth import (
     CurrentActor,
     login_csrf_is_valid,
-    new_session_record,
-    permissions_for_actor,
-    permissions_for_role,
     require_csrf,
 )
 from idpp.config import Settings
 from idpp.db import DbSession
-from idpp.interfaces.http.presenters import _authenticated_user
-from idpp.models import AuthSession, User
-from idpp.schemas import LoginInput, PasswordChangeInput
-from idpp.security import (
-    csrf_token_for_login,
-    csrf_token_for_session,
-    dummy_password_hash,
-    hash_password,
-    hash_session_token,
-    new_session_token,
-    verify_password,
+from idpp.infrastructure.persistence.audit import SqlAlchemyAuditLog
+from idpp.infrastructure.persistence.auth import (
+    SqlAlchemyPermissionRepository,
+    SqlAlchemySessionRepository,
+    SqlAlchemyUserRepository,
 )
-from idpp.users import normalize_username
+from idpp.infrastructure.security import (
+    Argon2PasswordHasher,
+    SecretsTokenService,
+    SystemClock,
+)
+from idpp.interfaces.http.presenters import (
+    _authenticated_user,
+    _clear_login_nonce_cookie,
+    _clear_session_cookie,
+    _set_session_cookie,
+)
+from idpp.schemas import LoginInput, PasswordChangeInput
+from idpp.security import csrf_token_for_login, csrf_token_for_session
 
 router = APIRouter()
 
@@ -63,48 +72,39 @@ def login(
     if not login_csrf_is_valid(request, x_csrf_token, settings):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN)
 
-    try:
-        _, username_normalized = normalize_username(payload.username)
-    except ValueError:
-        username_normalized = ""
-    user = db.scalar(select(User).where(User.username_normalized == username_normalized))
-    valid_password = verify_password(
-        user.password_hash if user is not None else dummy_password_hash(),
-        payload.password,
+    use_case = Login(
+        users=SqlAlchemyUserRepository(db),
+        sessions=SqlAlchemySessionRepository(db),
+        permissions=SqlAlchemyPermissionRepository(db),
+        hasher=Argon2PasswordHasher(),
+        tokens=SecretsTokenService(),
+        clock=SystemClock(),
     )
-    if user is None or not user.is_active or not valid_password:
+    try:
+        result = use_case.execute(
+            username=payload.username,
+            password=payload.password,
+            session_ttl=timedelta(seconds=settings.session_ttl_seconds),
+        )
+    except InvalidCredentials as error:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid username or password.",
-        )
+        ) from error
 
-    raw_token = new_session_token()
-    new_session_record(
-        db,
-        user,
-        hash_session_token(raw_token),
-        settings.session_ttl_seconds,
+    _set_session_cookie(
+        response,
+        request=request,
+        settings=settings,
+        token=result.session_token,
+        expires_at=result.expires_at,
     )
-    response.set_cookie(
-        key=settings.session_cookie_name,
-        value=raw_token,
-        max_age=settings.session_ttl_seconds,
-        expires=datetime.now(UTC) + timedelta(seconds=settings.session_ttl_seconds),
-        path="/",
-        secure=request.url.scheme == "https",
-        httponly=True,
-        samesite=settings.cookie_samesite,
-    )
-    response.delete_cookie(
-        key=settings.login_nonce_cookie_name,
-        path="/",
-        secure=request.url.scheme == "https",
-        httponly=True,
-        samesite="strict",
-    )
+    _clear_login_nonce_cookie(response, request=request, settings=settings)
     return {
-        "user": _authenticated_user(user, permissions_for_role(db, user.role)),
-        "csrf_token": csrf_token_for_session(raw_token, settings.csrf_secret.get_secret_value()),
+        "user": _authenticated_user(result.user),
+        "csrf_token": csrf_token_for_session(
+            result.session_token, settings.csrf_secret.get_secret_value()
+        ),
     }
 
 
@@ -120,11 +120,11 @@ def get_csrf_token(request: Request, actor: CurrentActor) -> dict[str, str]:
 
 @router.get("/auth/me")
 def get_current_user(actor: CurrentActor, db: DbSession) -> dict[str, object]:
-    user = db.get(User, actor.user_id)
-    return _authenticated_user(
-        user if user is not None else actor,
-        permissions_for_actor(db, actor),
+    use_case = GetCurrentUser(
+        users=SqlAlchemyUserRepository(db),
+        permissions=SqlAlchemyPermissionRepository(db),
     )
+    return _authenticated_user(use_case.execute(actor))
 
 
 @router.post("/auth/change-password")
@@ -136,46 +136,32 @@ def change_password(
     _csrf: Annotated[None, Depends(require_csrf)],
     db: DbSession,
 ) -> Response:
-    user = db.get(User, actor.user_id)
-    if user is None or not verify_password(user.password_hash, payload.current_password):
+    use_case = ChangePassword(
+        users=SqlAlchemyUserRepository(db),
+        sessions=SqlAlchemySessionRepository(db),
+        hasher=Argon2PasswordHasher(),
+        audit=SqlAlchemyAuditLog(db),
+        clock=SystemClock(),
+    )
+    try:
+        use_case.execute(
+            actor,
+            current_password=payload.current_password,
+            new_password=payload.new_password,
+        )
+    except InvalidCurrentPassword as error:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="The current password is incorrect.",
-        )
-    try:
-        user.password_hash = hash_password(payload.new_password)
+        ) from error
     except ValueError as error:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(error),
         ) from error
-    user.must_change_password = False
-    now = datetime.now(UTC)
-    db.execute(
-        update(AuthSession)
-        .where(
-            AuthSession.user_id == user.id,
-            AuthSession.revoked_at.is_(None),
-        )
-        .values(revoked_at=now)
-    )
-    append_audit_event(
-        db,
-        actor=actor,
-        event_type="user_password_changed",
-        target_type="user",
-        target_id=user.id,
-        details={"must_change_password": False},
-    )
-    db.flush()
+
     settings: Settings = request.app.state.settings
-    response.delete_cookie(
-        key=settings.session_cookie_name,
-        path="/",
-        secure=request.url.scheme == "https",
-        httponly=True,
-        samesite=settings.cookie_samesite,
-    )
+    _clear_session_cookie(response, request=request, settings=settings)
     response.status_code = status.HTTP_204_NO_CONTENT
     return response
 
@@ -188,17 +174,13 @@ def logout(
     _csrf: Annotated[None, Depends(require_csrf)],
     db: DbSession,
 ) -> Response:
-    auth_session = db.get(AuthSession, actor.session_id)
-    if auth_session is not None and auth_session.revoked_at is None:
-        auth_session.revoked_at = datetime.now(UTC)
+    use_case = Logout(
+        sessions=SqlAlchemySessionRepository(db),
+        clock=SystemClock(),
+    )
+    use_case.execute(actor)
 
     settings: Settings = request.app.state.settings
-    response.delete_cookie(
-        key=settings.session_cookie_name,
-        path="/",
-        secure=request.url.scheme == "https",
-        httponly=True,
-        samesite=settings.cookie_samesite,
-    )
+    _clear_session_cookie(response, request=request, settings=settings)
     response.status_code = status.HTTP_204_NO_CONTENT
     return response
