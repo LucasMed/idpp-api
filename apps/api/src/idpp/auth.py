@@ -1,39 +1,32 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
 from typing import Annotated
-from uuid import UUID
 
 from fastapi import Depends, Header, HTTPException, Request, status
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from idpp.application.actors import AuthenticatedActor
+from idpp.application.use_cases.auth import (
+    AuthenticateSession,
+    PasswordChangeRequired,
+    Unauthenticated,
+)
 from idpp.config import Settings
 from idpp.db import DbSession
-from idpp.domain.enums import UserRole, role_code
-from idpp.models import AuthSession, Role, User, role_permissions
+from idpp.domain.enums import UserRole
+from idpp.infrastructure.persistence.auth import (
+    SqlAlchemyPermissionRepository,
+    SqlAlchemySessionRepository,
+    SqlAlchemyUserRepository,
+)
+from idpp.infrastructure.security import SecretsTokenService, SystemClock
 from idpp.permissions import PermissionCode
 from idpp.security import (
     csrf_token_for_login,
     csrf_token_for_session,
     csrf_token_matches,
-    hash_session_token,
 )
-
-PASSWORD_CHANGE_ALLOWED_PATHS = frozenset(
-    {"/auth/csrf", "/auth/me", "/auth/change-password", "/auth/logout"}
-)
-
-
-@dataclass(frozen=True)
-class AuthenticatedActor:
-    user_id: UUID
-    username: str
-    role: UserRole | str
-    session_id: UUID
-    session_token: str = field(repr=False)
 
 
 def get_current_actor(
@@ -42,51 +35,28 @@ def get_current_actor(
 ) -> AuthenticatedActor:
     settings: Settings = request.app.state.settings
     raw_token = request.cookies.get(settings.session_cookie_name)
-    if not raw_token:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED)
-
-    auth_session = db.scalar(
-        select(AuthSession).where(AuthSession.token_hash == hash_session_token(raw_token))
+    use_case = AuthenticateSession(
+        sessions=SqlAlchemySessionRepository(db),
+        users=SqlAlchemyUserRepository(db),
+        tokens=SecretsTokenService(),
+        clock=SystemClock(),
     )
-    now = datetime.now(UTC)
-    if (
-        auth_session is None
-        or auth_session.revoked_at is not None
-        or auth_session.expires_at <= now
-    ):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED)
-
-    user = db.get(User, auth_session.user_id)
-    if user is None or not user.is_active:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED)
-    if user.must_change_password and request.url.path not in PASSWORD_CHANGE_ALLOWED_PATHS:
+    try:
+        return use_case.execute(raw_token=raw_token, request_path=request.url.path)
+    except Unauthenticated as error:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED) from error
+    except PasswordChangeRequired as error:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Change your temporary password before continuing.",
-        )
-
-    return AuthenticatedActor(
-        user_id=user.id,
-        username=user.username,
-        role=user.role,
-        session_id=auth_session.id,
-        session_token=raw_token,
-    )
+        ) from error
 
 
 CurrentActor = Annotated[AuthenticatedActor, Depends(get_current_actor)]
 
 
 def permissions_for_role(db: Session, role: UserRole | str) -> frozenset[str]:
-    statement = (
-        select(role_permissions.c.permission_code)
-        .join(Role, role_permissions.c.role_code == Role.code)
-        .where(
-            role_permissions.c.role_code == role_code(role),
-            Role.is_active.is_(True),
-        )
-    )
-    return frozenset(db.scalars(statement).all())
+    return SqlAlchemyPermissionRepository(db).permissions_for_role(role)
 
 
 def permissions_for_actor(db: Session, actor: AuthenticatedActor) -> frozenset[str]:
@@ -124,19 +94,3 @@ def login_csrf_is_valid(request: Request, supplied: str | None, settings: Settin
         return False
     expected = csrf_token_for_login(nonce, settings.csrf_secret.get_secret_value())
     return csrf_token_matches(expected, supplied)
-
-
-def new_session_record(
-    db: Session,
-    user: User,
-    token_hash: str,
-    ttl_seconds: int,
-) -> AuthSession:
-    auth_session = AuthSession(
-        user_id=user.id,
-        token_hash=token_hash,
-        expires_at=datetime.now(UTC) + timedelta(seconds=ttl_seconds),
-    )
-    db.add(auth_session)
-    db.flush()
-    return auth_session

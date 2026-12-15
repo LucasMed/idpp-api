@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import BinaryIO
 from uuid import UUID
 
-from idpp.auth import AuthenticatedActor
+from fastapi import Request, Response
+
+from idpp.application.actors import AuthenticatedActor
+from idpp.application.use_cases.auth.results import AuthenticatedUserView
+from idpp.config import Settings
 from idpp.domain.enums import role_code
 from idpp.models import AuditEvent, IntakeAttempt, ProcessingIssue, ReviewCase, Role, User
 
@@ -116,14 +121,60 @@ def _public_user(user: User | AuthenticatedActor) -> dict[str, object]:
     }
 
 
-def _authenticated_user(
-    user: User | AuthenticatedActor,
-    permissions: frozenset[str],
-) -> dict[str, object]:
+def _authenticated_user(view: AuthenticatedUserView) -> dict[str, object]:
     return {
-        **_public_user(user),
-        "permissions": sorted(permissions),
+        "id": str(view.id),
+        "username": view.username,
+        "role": role_code(view.role),
+        "is_active": view.is_active,
+        "must_change_password": view.must_change_password,
+        "permissions": sorted(view.permissions),
     }
+
+
+def _set_session_cookie(
+    response: Response,
+    *,
+    request: Request,
+    settings: Settings,
+    token: str,
+    expires_at: datetime,
+) -> None:
+    response.set_cookie(
+        key=settings.session_cookie_name,
+        value=token,
+        max_age=settings.session_ttl_seconds,
+        expires=expires_at,
+        path="/",
+        secure=request.url.scheme == "https",
+        httponly=True,
+        samesite=settings.cookie_samesite,
+    )
+
+
+def _clear_session_cookie(response: Response, *, request: Request, settings: Settings) -> None:
+    response.delete_cookie(
+        key=settings.session_cookie_name,
+        path="/",
+        secure=request.url.scheme == "https",
+        httponly=True,
+        samesite=settings.cookie_samesite,
+    )
+
+
+def _clear_login_nonce_cookie(
+    response: Response,
+    *,
+    request: Request,
+    settings: Settings,
+) -> None:
+    response.delete_cookie(
+        key=settings.login_nonce_cookie_name,
+        path="/",
+        secure=request.url.scheme == "https",
+        httponly=True,
+        samesite="strict",
+    )
 
 
 def _stream_document(source: BinaryIO):
