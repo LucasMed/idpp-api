@@ -83,7 +83,7 @@ def correct_invoice_field_endpoint(
     sync_review_case(
         db,
         document_id=correction.document_id,
-        run=correction,
+        run_id=correction.id,
         needs_review=correction.status is ProcessingRunStatus.NEEDS_REVIEW,
     )
     validation = load_validation(db, correction.id)
@@ -153,7 +153,7 @@ def correct_invoice_fields_endpoint(
     sync_review_case(
         db,
         document_id=correction.document_id,
-        run=correction,
+        run_id=correction.id,
         needs_review=correction.status is ProcessingRunStatus.NEEDS_REVIEW,
     )
     validation = load_validation(db, correction.id)
