@@ -20,13 +20,8 @@ from idpp.documents import ingest_document
 from idpp.domain.enums import IntakeChannel
 from idpp.extraction import ExtractionRuntimeUnavailable
 from idpp.extraction_store import ExtractionPersistenceError
-from idpp.intake import (
-    describe_intake_failure,
-    mark_attempt_accepted,
-    mark_attempt_failed,
-    open_intake_attempt,
-    record_run_outcome,
-)
+from idpp.infrastructure.persistence.unit_of_work import SqlAlchemyUnitOfWork
+from idpp.intake import describe_intake_failure
 from idpp.interfaces.http.presenters import _stream_document
 from idpp.invoice_extraction import invoice_extraction_payload
 from idpp.invoice_validation import validation_payload
@@ -57,30 +52,57 @@ def build_documents_router(max_upload_bytes: int) -> APIRouter:
             Depends(require_permission(PermissionCode.DOCUMENTS_UPLOAD)),
         ],
         _csrf: Annotated[None, Depends(require_csrf)],
-        db: DbSession,
         channel: Annotated[IntakeChannel, Query()] = IntakeChannel.WEB,
     ) -> dict[str, object]:
         storage: DocumentStorage = request.app.state.document_storage
         session_factory: sessionmaker[Session] = request.app.state.session_factory
-        attempt_id = open_intake_attempt(
-            session_factory,
-            submitted_by_user_id=actor.user_id,
-            channel=channel,
-            original_filename=file.filename,
-        )
-        try:
-            document, run, invoice_result, validation = ingest_document(
-                db,
-                storage=storage,
-                filename=file.filename,
-                source=file.file,
-                actor=actor,
-                max_upload_bytes=request.app.state.settings.max_upload_bytes,
-                extractor=request.app.state.document_extractor,
-                invoice_extractor=request.app.state.invoice_extractor,
+        with SqlAlchemyUnitOfWork(session_factory) as attempt_uow:
+            attempt_id = attempt_uow.intake_attempts.open(
+                submitted_by_user_id=actor.user_id,
+                channel=channel,
+                original_filename=file.filename,
             )
+        try:
+            with SqlAlchemyUnitOfWork(session_factory) as uow:
+                document, run, invoice_result, validation = ingest_document(
+                    uow.session,
+                    storage=storage,
+                    filename=file.filename,
+                    source=file.file,
+                    actor=actor,
+                    max_upload_bytes=request.app.state.settings.max_upload_bytes,
+                    extractor=request.app.state.document_extractor,
+                    invoice_extractor=request.app.state.invoice_extractor,
+                )
+                uow.run_outcomes.record(
+                    run_id=run.id,
+                    document_id=run.document_id,
+                    invoice_result=invoice_result,
+                    validation=validation,
+                )
+                uow.intake_attempts.mark_accepted(attempt_id, document.id)
+                response = {
+                    "id": str(document.id),
+                    "processing_run_id": str(run.id),
+                    "run_number": run.run_number,
+                    "status": run.status.value,
+                    "original_filename": document.original_filename,
+                    "byte_size": document.byte_size,
+                    "mime_type": document.mime_type,
+                    "sha256": document.sha256,
+                    "extraction_sha256": run.extraction_sha256,
+                    "invoice_extraction": invoice_extraction_payload(invoice_result),
+                    "validation": validation_payload(validation),
+                    "validation_sha256": run.validation_sha256,
+                    "manifest_sha256": run.manifest_sha256,
+                    "intake_attempt_id": str(attempt_id),
+                }
         except Exception as error:
-            mark_attempt_failed(session_factory, attempt_id, describe_intake_failure(error))
+            with SqlAlchemyUnitOfWork(session_factory) as failure_uow:
+                failure_uow.intake_attempts.mark_failed(
+                    attempt_id,
+                    describe_intake_failure(error),
+                )
             if isinstance(error, DocumentTooLarge):
                 raise HTTPException(
                     status_code=status.HTTP_413_CONTENT_TOO_LARGE,
@@ -108,25 +130,7 @@ def build_documents_router(max_upload_bytes: int) -> APIRouter:
                 ) from error
             raise
 
-        record_run_outcome(db, run, invoice_result, validation)
-        mark_attempt_accepted(db, attempt_id, document.id)
-
-        return {
-            "id": str(document.id),
-            "processing_run_id": str(run.id),
-            "run_number": run.run_number,
-            "status": run.status.value,
-            "original_filename": document.original_filename,
-            "byte_size": document.byte_size,
-            "mime_type": document.mime_type,
-            "sha256": document.sha256,
-            "extraction_sha256": run.extraction_sha256,
-            "invoice_extraction": invoice_extraction_payload(invoice_result),
-            "validation": validation_payload(validation),
-            "validation_sha256": run.validation_sha256,
-            "manifest_sha256": run.manifest_sha256,
-            "intake_attempt_id": str(attempt_id),
-        }
+        return response
 
     @router.get("/documents")
     def list_documents(

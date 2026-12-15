@@ -14,21 +14,31 @@ from idpp.application.ports.auth import (
     UserRecord,
     UserRepository,
 )
+from idpp.application.ports.intake import (
+    IntakeAttemptRepository,
+    IntakeFailure,
+    RunOutcomeRepository,
+)
 from idpp.application.ports.review_cases import ReviewCaseRepository
 from idpp.application.ports.roles import RoleRepository
+from idpp.application.ports.unit_of_work import UnitOfWork
 
 __all__ = [
     "AccountRepository",
     "AuditLog",
     "Clock",
+    "IntakeAttemptRepository",
+    "IntakeFailure",
     "PasswordGenerator",
     "PasswordHasher",
     "PermissionRepository",
     "ReviewCaseRepository",
     "RoleRepository",
+    "RunOutcomeRepository",
     "SessionRecord",
     "SessionRepository",
     "TokenService",
+    "UnitOfWork",
     "UserRecord",
     "UserRepository",
 ]
