@@ -1,0 +1,134 @@
+from __future__ import annotations
+
+from typing import BinaryIO
+from uuid import UUID
+
+from idpp.auth import AuthenticatedActor
+from idpp.domain.enums import role_code
+from idpp.models import AuditEvent, IntakeAttempt, ProcessingIssue, ReviewCase, Role, User
+
+
+def _intake_attempt_payload(attempt: IntakeAttempt) -> dict[str, object]:
+    return {
+        "id": str(attempt.id),
+        "submitted_by_user_id": str(attempt.submitted_by_user_id),
+        "document_id": str(attempt.document_id) if attempt.document_id else None,
+        "channel": attempt.channel.value,
+        "status": attempt.status.value,
+        "failed_stage": attempt.failed_stage.value if attempt.failed_stage else None,
+        "error_code": attempt.error_code,
+        "display_message": attempt.display_message,
+        "retryable": attempt.retryable,
+        "original_filename": attempt.original_filename,
+        "created_at": attempt.created_at.isoformat(),
+        "completed_at": attempt.completed_at.isoformat() if attempt.completed_at else None,
+    }
+
+
+def _safe_audit_details(details: dict[str, object]) -> dict[str, object]:
+    sensitive_names = ("password", "session", "token", "secret", "credential")
+
+    def _safe_value(value: object) -> object:
+        if isinstance(value, dict):
+            return _safe_audit_details(value)
+        if isinstance(value, list):
+            return [_safe_value(item) for item in value]
+        return value
+
+    return {
+        key: _safe_value(value)
+        for key, value in details.items()
+        if not any(name in key.casefold() for name in sensitive_names)
+    }
+
+
+def _role_payload(role: Role) -> dict[str, object]:
+    return {
+        "code": role.code,
+        "name": role.name,
+        "description": role.description,
+        "is_system": role.is_system,
+        "is_active": role.is_active,
+        "permission_codes": sorted(permission.code for permission in role.permissions),
+    }
+
+
+def _audit_event_payload(
+    event: AuditEvent,
+    usernames: dict[UUID, str],
+) -> dict[str, object]:
+    return {
+        "id": str(event.id),
+        "actor_type": event.actor_type.value,
+        "actor_user_id": str(event.actor_user_id) if event.actor_user_id else None,
+        "actor_username": (
+            usernames.get(event.actor_user_id) if event.actor_user_id is not None else None
+        ),
+        "actor_system": event.actor_system,
+        "action": event.event_type,
+        "target_type": event.target_type,
+        "target_id": str(event.target_id),
+        "details": _safe_audit_details(event.details),
+        "occurred_at": event.occurred_at.isoformat(),
+    }
+
+
+def _processing_issue_payload(issue: ProcessingIssue) -> dict[str, object]:
+    return {
+        "id": str(issue.id),
+        "processing_run_id": str(issue.processing_run_id),
+        "stage": issue.stage.value,
+        "severity": issue.severity.value,
+        "code": issue.code,
+        "message": issue.message,
+        "retryable": issue.retryable,
+        "created_at": issue.created_at.isoformat(),
+    }
+
+
+def _review_case_payload(case: ReviewCase) -> dict[str, object]:
+    return {
+        "id": str(case.id),
+        "document_id": str(case.document_id),
+        "current_run_id": str(case.current_run_id),
+        "status": case.status.value,
+        "priority": case.priority.value,
+        "assigned_reviewer_user_id": (
+            str(case.assigned_reviewer_user_id) if case.assigned_reviewer_user_id else None
+        ),
+        "resolution_code": case.resolution_code,
+        "resolution_note": case.resolution_note,
+        "reopen_reason": case.reopen_reason,
+        "reopen_note": case.reopen_note,
+        "created_at": case.created_at.isoformat(),
+        "updated_at": case.updated_at.isoformat(),
+        "resolved_at": case.resolved_at.isoformat() if case.resolved_at else None,
+    }
+
+
+def _public_user(user: User | AuthenticatedActor) -> dict[str, object]:
+    return {
+        "id": str(user.id if isinstance(user, User) else user.user_id),
+        "username": user.username,
+        "role": role_code(user.role),
+        "is_active": user.is_active if isinstance(user, User) else True,
+        "must_change_password": (user.must_change_password if isinstance(user, User) else False),
+    }
+
+
+def _authenticated_user(
+    user: User | AuthenticatedActor,
+    permissions: frozenset[str],
+) -> dict[str, object]:
+    return {
+        **_public_user(user),
+        "permissions": sorted(permissions),
+    }
+
+
+def _stream_document(source: BinaryIO):
+    try:
+        while chunk := source.read(64 * 1024):
+            yield chunk
+    finally:
+        source.close()
