@@ -13,12 +13,14 @@ from idpp.application.ports.auth import (
     UserRecord,
     UserRepository,
 )
+from idpp.application.ports.review_cases import ReviewCaseRepository
 
 __all__ = [
     "AuditLog",
     "Clock",
     "PasswordHasher",
     "PermissionRepository",
+    "ReviewCaseRepository",
     "SessionRecord",
     "SessionRepository",
     "TokenService",
