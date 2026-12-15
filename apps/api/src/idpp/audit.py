@@ -1,19 +1,13 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from idpp.auth import AuthenticatedActor
+from idpp.application.actors import AuthenticatedActor, SystemActor
 from idpp.domain.enums import ActorType
 from idpp.models import AuditEvent
-
-
-@dataclass(frozen=True)
-class SystemActor:
-    name: str
 
 
 def append_audit_event(

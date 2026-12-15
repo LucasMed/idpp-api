@@ -1,36 +1,45 @@
 from __future__ import annotations
 
-import secrets
-from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select, update
+from sqlalchemy import select
 
-from idpp.audit import append_audit_event
+from idpp.application.use_cases.accounts import (
+    AdministratorPasswordRequired,
+    CreateUser,
+    InactiveRole,
+    LastActiveAdministrator,
+    ResetPassword,
+    RevokeSessions,
+    RoleAssignmentForbidden,
+    RoleNotFound,
+    UpdateUser,
+    UsernameAlreadyExists,
+    UserNotFound,
+)
 from idpp.auth import AuthenticatedActor, require_csrf, require_permission
 from idpp.db import DbSession
-from idpp.domain.enums import UserRole
+from idpp.infrastructure.persistence.accounts import SqlAlchemyAccountRepository
+from idpp.infrastructure.persistence.audit import SqlAlchemyAuditLog
+from idpp.infrastructure.persistence.auth import (
+    SqlAlchemyPermissionRepository,
+    SqlAlchemySessionRepository,
+)
+from idpp.infrastructure.persistence.roles import SqlAlchemyRoleRepository
+from idpp.infrastructure.security import (
+    Argon2PasswordHasher,
+    SecretsPasswordGenerator,
+    SystemClock,
+)
 from idpp.interfaces.http.presenters import _public_user
-from idpp.models import AuthSession, User
+from idpp.models import User
 from idpp.permissions import PermissionCode
 from idpp.schemas import (
     AdminUserCreateInput,
     PasswordResetInput,
-    UserCreateInput,
     UserUpdateInput,
-)
-from idpp.security import hash_password
-from idpp.users import (
-    InactiveRole,
-    LastActiveAdministrator,
-    RoleAssignmentForbidden,
-    RoleNotFound,
-    UsernameAlreadyExists,
-    UserNotFound,
-    create_user,
-    update_user,
 )
 
 router = APIRouter()
@@ -58,28 +67,26 @@ def create_account(
     _csrf: Annotated[None, Depends(require_csrf)],
     db: DbSession,
 ) -> dict[str, object]:
-    temporary_password = None
-    if payload.role == UserRole.ADMIN:
-        if payload.password is None:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Administrator accounts require a password.",
-            )
-        password = payload.password
-    else:
-        temporary_password = payload.password or secrets.token_urlsafe(18)
-        password = temporary_password
-
+    use_case = CreateUser(
+        accounts=SqlAlchemyAccountRepository(db),
+        roles=SqlAlchemyRoleRepository(db),
+        permissions=SqlAlchemyPermissionRepository(db),
+        hasher=Argon2PasswordHasher(),
+        password_generator=SecretsPasswordGenerator(),
+        audit=SqlAlchemyAuditLog(db),
+    )
     try:
-        user = create_user(
-            db,
-            data=UserCreateInput(
-                username=payload.username,
-                password=password,
-                role=payload.role,
-            ),
-            actor=actor,
+        result = use_case.execute(
+            actor,
+            username=payload.username,
+            password=payload.password,
+            role=payload.role,
         )
+    except AdministratorPasswordRequired as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Administrator accounts require a password.",
+        ) from error
     except RoleNotFound as error:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -105,9 +112,9 @@ def create_account(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(error),
         ) from error
-    response = _public_user(user)
-    if temporary_password is not None:
-        response["temporary_password"] = temporary_password
+    response = _public_user(result.user)
+    if result.temporary_password is not None:
+        response["temporary_password"] = result.temporary_password
     return response
 
 
@@ -122,8 +129,22 @@ def modify_account(
     _csrf: Annotated[None, Depends(require_csrf)],
     db: DbSession,
 ) -> dict[str, object]:
+    use_case = UpdateUser(
+        accounts=SqlAlchemyAccountRepository(db),
+        roles=SqlAlchemyRoleRepository(db),
+        permissions=SqlAlchemyPermissionRepository(db),
+        sessions=SqlAlchemySessionRepository(db),
+        audit=SqlAlchemyAuditLog(db),
+        clock=SystemClock(),
+    )
     try:
-        user = update_user(db, user_id=user_id, data=payload, actor=actor)
+        user = use_case.execute(
+            actor,
+            user_id,
+            username=payload.username,
+            role=payload.role,
+            is_active=payload.is_active,
+        )
     except RoleNotFound as error:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -172,30 +193,19 @@ def revoke_user_sessions(
     _csrf: Annotated[None, Depends(require_csrf)],
     db: DbSession,
 ) -> dict[str, object]:
-    user = db.get(User, user_id)
-    if user is None:
+    use_case = RevokeSessions(
+        accounts=SqlAlchemyAccountRepository(db),
+        sessions=SqlAlchemySessionRepository(db),
+        audit=SqlAlchemyAuditLog(db),
+        clock=SystemClock(),
+    )
+    try:
+        user = use_case.execute(actor, user_id)
+    except UserNotFound as error:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User not found.",
-        )
-    now = datetime.now(UTC)
-    db.execute(
-        update(AuthSession)
-        .where(
-            AuthSession.user_id == user.id,
-            AuthSession.revoked_at.is_(None),
-        )
-        .values(revoked_at=now)
-    )
-    append_audit_event(
-        db,
-        actor=actor,
-        event_type="user_sessions_revoked",
-        target_type="user",
-        target_id=user.id,
-        details={"revoked_at": now.isoformat()},
-    )
-    db.flush()
+        ) from error
     return _public_user(user)
 
 
@@ -210,36 +220,27 @@ def reset_user_password(
     _csrf: Annotated[None, Depends(require_csrf)],
     db: DbSession,
 ) -> dict[str, object]:
-    user = db.get(User, user_id)
-    if user is None:
+    use_case = ResetPassword(
+        accounts=SqlAlchemyAccountRepository(db),
+        sessions=SqlAlchemySessionRepository(db),
+        hasher=Argon2PasswordHasher(),
+        audit=SqlAlchemyAuditLog(db),
+        clock=SystemClock(),
+    )
+    try:
+        user = use_case.execute(
+            actor,
+            user_id,
+            temporary_password=payload.temporary_password,
+        )
+    except UserNotFound as error:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User not found.",
-        )
-    try:
-        user.password_hash = hash_password(payload.temporary_password)
+        ) from error
     except ValueError as error:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=str(error),
         ) from error
-    user.must_change_password = True
-    now = datetime.now(UTC)
-    db.execute(
-        update(AuthSession)
-        .where(
-            AuthSession.user_id == user.id,
-            AuthSession.revoked_at.is_(None),
-        )
-        .values(revoked_at=now)
-    )
-    append_audit_event(
-        db,
-        actor=actor,
-        event_type="user_password_reset",
-        target_type="user",
-        target_id=user.id,
-        details={"must_change_password": True},
-    )
-    db.flush()
     return _public_user(user)

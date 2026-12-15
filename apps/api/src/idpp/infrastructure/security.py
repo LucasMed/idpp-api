@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import secrets
 from datetime import UTC, datetime
 
 from idpp.security import (
@@ -30,6 +31,11 @@ class SecretsTokenService:
 
     def hash_session_token(self, token: str) -> str:
         return hash_session_token(token)
+
+
+class SecretsPasswordGenerator:
+    def generate(self) -> str:
+        return secrets.token_urlsafe(18)
 
 
 class SystemClock:

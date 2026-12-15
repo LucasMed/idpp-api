@@ -9,8 +9,10 @@ from fastapi import Request, Response
 from idpp.application.actors import AuthenticatedActor
 from idpp.application.use_cases.auth.results import AuthenticatedUserView
 from idpp.config import Settings
+from idpp.domain.accounts import Account
 from idpp.domain.enums import role_code
 from idpp.domain.review_case import ReviewCase as ReviewCaseEntity
+from idpp.domain.roles import Role as RoleEntity
 from idpp.models import AuditEvent, IntakeAttempt, ProcessingIssue, ReviewCase, Role, User
 
 
@@ -48,14 +50,18 @@ def _safe_audit_details(details: dict[str, object]) -> dict[str, object]:
     }
 
 
-def _role_payload(role: Role) -> dict[str, object]:
+def _role_payload(role: Role | RoleEntity) -> dict[str, object]:
+    if isinstance(role, RoleEntity):
+        permission_codes = sorted(role.permission_codes)
+    else:
+        permission_codes = sorted(permission.code for permission in role.permissions)
     return {
         "code": role.code,
         "name": role.name,
         "description": role.description,
         "is_system": role.is_system,
         "is_active": role.is_active,
-        "permission_codes": sorted(permission.code for permission in role.permissions),
+        "permission_codes": permission_codes,
     }
 
 
@@ -112,13 +118,21 @@ def _review_case_payload(case: ReviewCase | ReviewCaseEntity) -> dict[str, objec
     }
 
 
-def _public_user(user: User | AuthenticatedActor) -> dict[str, object]:
+def _public_user(user: User | AuthenticatedActor | Account) -> dict[str, object]:
+    if isinstance(user, AuthenticatedActor):
+        user_id = user.user_id
+        is_active = True
+        must_change_password = False
+    else:
+        user_id = user.id
+        is_active = user.is_active
+        must_change_password = user.must_change_password
     return {
-        "id": str(user.id if isinstance(user, User) else user.user_id),
+        "id": str(user_id),
         "username": user.username,
         "role": role_code(user.role),
-        "is_active": user.is_active if isinstance(user, User) else True,
-        "must_change_password": (user.must_change_password if isinstance(user, User) else False),
+        "is_active": is_active,
+        "must_change_password": must_change_password,
     }
 
 

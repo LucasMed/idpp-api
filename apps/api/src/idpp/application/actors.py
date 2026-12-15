@@ -15,3 +15,8 @@ class AuthenticatedActor:
     role: UserRole | str
     session_id: UUID
     session_token: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class SystemActor:
+    name: str

@@ -6,7 +6,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from idpp.application.actors import AuthenticatedActor
+from idpp.application.actors import AuthenticatedActor, SystemActor
 from idpp.audit import append_audit_event
 
 
@@ -17,7 +17,7 @@ class SqlAlchemyAuditLog:
     def record(
         self,
         *,
-        actor: AuthenticatedActor,
+        actor: AuthenticatedActor | SystemActor,
         event_type: str,
         target_type: str,
         target_id: UUID,
