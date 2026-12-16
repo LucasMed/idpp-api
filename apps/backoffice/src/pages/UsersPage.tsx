@@ -7,7 +7,8 @@ import {
   type UpdateUserPayload,
 } from '../infrastructure/api/users'
 import type { RoleDefinition, User, UserRole } from '../types'
-import { errorMessage, hasPermission, Permission } from '../utils'
+import { hasPermission, Permission } from '../domain/permissions'
+import { errorMessage } from '../utils'
 
 type CreatedTemporaryPassword = { username: string; password: string }
 

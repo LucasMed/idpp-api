@@ -4,7 +4,8 @@ import { documentsApi } from '../infrastructure/api/documents'
 import { intakeAttemptsApi } from '../infrastructure/api/intakeAttempts'
 import { reviewCasesApi } from '../infrastructure/api/reviewCases'
 import type { AuthenticatedUser, DocumentSummary, IntakeAttempt, ReviewCaseSummary } from '../types'
-import { errorMessage, formatDate, hasPermission, Permission } from '../utils'
+import { hasPermission, Permission } from '../domain/permissions'
+import { errorMessage, formatDate } from '../utils'
 
 interface DashboardProps {
   user: AuthenticatedUser

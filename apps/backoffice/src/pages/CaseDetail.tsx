@@ -9,7 +9,8 @@ import type {
   ValidationField,
   VerificationResult,
 } from '../types'
-import { errorMessage, formatDate, hasPermission, humanize, Permission } from '../utils'
+import { hasPermission, Permission } from '../domain/permissions'
+import { errorMessage, formatDate, humanize } from '../utils'
 
 interface CaseDetailProps {
   caseId: string

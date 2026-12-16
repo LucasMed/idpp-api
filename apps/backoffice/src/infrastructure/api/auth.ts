@@ -1,3 +1,4 @@
+import type { AuthSessionPort } from '../../application/ports/auth'
 import type { AuthenticatedUser } from '../../types'
 import { httpClient } from '../http/client'
 
@@ -10,7 +11,7 @@ export interface LoginResponse {
   csrf_token: string
 }
 
-export const authApi = {
+export const authApi: AuthSessionPort = {
   loginCsrf(): Promise<CsrfTokenResponse> {
     return httpClient.get<CsrfTokenResponse>('/auth/login-csrf')
   },

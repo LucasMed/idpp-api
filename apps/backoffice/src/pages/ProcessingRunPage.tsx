@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import StatusBadge from '../components/StatusBadge'
 import { processingRunsApi } from '../infrastructure/api/processingRuns'
 import type { ProcessingRun, VerificationResult } from '../types'
-import { errorMessage, hasPermission, humanize, Permission } from '../utils'
+import { hasPermission, Permission } from '../domain/permissions'
+import { errorMessage, humanize } from '../utils'
 
 interface ProcessingRunPageProps {
   runId: string
