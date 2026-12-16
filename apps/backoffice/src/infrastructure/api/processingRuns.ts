@@ -1,3 +1,4 @@
+import type { CorrectFieldPayload } from '../../application/ports/reviewCases'
 import type { ProcessingRun, VerificationResult } from '../../types'
 import { httpClient } from '../http/client'
 
@@ -23,6 +24,10 @@ export const processingRunsApi = {
 
   verify(runId: string): Promise<VerificationResult> {
     return httpClient.get<VerificationResult>(`/processing-runs/${runId}/verification`)
+  },
+
+  correctField(runId: string, payload: CorrectFieldPayload): Promise<CorrectionResult> {
+    return httpClient.post<CorrectionResult>(`/processing-runs/${runId}/corrections`, payload)
   },
 
   batchCorrections(

@@ -9,6 +9,9 @@ import {
 } from './domain/permissions'
 import { useAuthSession } from './interfaces/hooks/useAuthSession'
 import { authApi } from './infrastructure/api/auth'
+import { documentsApi } from './infrastructure/api/documents'
+import { processingRunsApi } from './infrastructure/api/processingRuns'
+import { reviewCasesApi } from './infrastructure/api/reviewCases'
 import CaseDetail from './pages/CaseDetail'
 import Dashboard from './pages/Dashboard'
 import DocumentsPage from './pages/DocumentsPage'
@@ -31,6 +34,17 @@ const ALL_NAV_ITEMS: ReadonlyArray<{ route: NavigationRoute; label: string; glyp
   { route: 'roles', label: 'Roles & permissions', glyph: 'R' },
   { route: 'audit', label: 'Audit log', glyph: 'A' },
 ]
+
+const REVIEW_QUEUE_PORTS = {
+  reviewCases: reviewCasesApi,
+  documents: documentsApi,
+}
+
+const CASE_DETAIL_PORTS = {
+  reviewCases: reviewCasesApi,
+  processingRuns: processingRunsApi,
+  documents: documentsApi,
+}
 
 function App() {
   const [route, setRoute] = useState<Route>(routeFromHash)
@@ -124,6 +138,7 @@ function App() {
               currentUserId={user.id}
               openCase={(id) => navigate(`case/${id}`)}
               permissions={user.permissions}
+              ports={REVIEW_QUEUE_PORTS}
             />
           )}
           {route === 'documents' && (
@@ -147,6 +162,7 @@ function App() {
               currentUserId={user.id}
               goBack={() => navigate('queue')}
               permissions={user.permissions}
+              ports={CASE_DETAIL_PORTS}
             />
           )}
           {runId && (

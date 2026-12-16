@@ -1,13 +1,13 @@
+import type {
+  ReopenReviewCasePayload,
+  ResolveReviewCasePayload,
+  ReviewCasesGateway,
+  ReviewCaseQueueQuery,
+} from '../../application/ports/reviewCases'
 import type { ReviewCaseDetail, ReviewCaseSummary } from '../../types'
 import { httpClient } from '../http/client'
 
-export interface ReviewCaseQueueQuery {
-  status?: string
-  assignedToMe?: boolean
-  limit?: number
-}
-
-export const reviewCasesApi = {
+export const reviewCasesApi: ReviewCasesGateway = {
   list({
     status,
     assignedToMe = false,
@@ -29,5 +29,13 @@ export const reviewCasesApi = {
 
   cancel(caseId: string): Promise<void> {
     return httpClient.post<void>(`/review-cases/${caseId}/cancel`)
+  },
+
+  resolve(caseId: string, payload: ResolveReviewCasePayload): Promise<ReviewCaseSummary> {
+    return httpClient.post<ReviewCaseSummary>(`/review-cases/${caseId}/resolve`, payload)
+  },
+
+  reopen(caseId: string, payload: ReopenReviewCasePayload): Promise<ReviewCaseSummary> {
+    return httpClient.post<ReviewCaseSummary>(`/review-cases/${caseId}/reopen`, payload)
   },
 }
