@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
-import { apiGet, errorMessage } from '../api'
+import { documentsApi } from '../infrastructure/api/documents'
 import type { DocumentSummary } from '../types'
+import { errorMessage } from '../utils'
 
 export default function DocumentsPage({
   openRun,
@@ -15,7 +16,7 @@ export default function DocumentsPage({
 
   useEffect(() => {
     let active = true
-    apiGet<DocumentSummary[]>('/documents?limit=100&offset=0')
+    documentsApi.list()
       .then((data) => {
         if (active) setDocuments(data)
       })

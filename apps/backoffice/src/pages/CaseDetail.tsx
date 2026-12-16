@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { apiGet, apiPost, errorMessage } from '../api'
 import StatusBadge from '../components/StatusBadge'
+import { documentsApi } from '../infrastructure/api/documents'
+import { processingRunsApi } from '../infrastructure/api/processingRuns'
+import { reviewCasesApi } from '../infrastructure/api/reviewCases'
 import type {
   InvoiceFieldName,
   ReviewCaseDetail as CaseDetailData,
   ValidationField,
   VerificationResult,
 } from '../types'
-import { formatDate, hasPermission, humanize, Permission } from '../utils'
+import { errorMessage, formatDate, hasPermission, humanize, Permission } from '../utils'
 
 interface CaseDetailProps {
   caseId: string
@@ -50,7 +52,7 @@ export default function CaseDetail({
 
   const load = useCallback(async () => {
     setError('')
-    const data = await apiGet<CaseDetailData>(`/review-cases/${caseId}`)
+    const data = await reviewCasesApi.get(caseId)
     setDetail(data)
     setValues(
       Object.fromEntries(
@@ -63,9 +65,7 @@ export default function CaseDetail({
     setPreviewOpen(false)
     setVerification(
       data.current_run && hasPermission({ permissions }, Permission.processingRunsVerify)
-        ? await apiGet<VerificationResult>(
-            `/processing-runs/${data.current_run.processing_run_id}/verification`,
-          )
+        ? await processingRunsApi.verify(data.current_run.processing_run_id)
         : null,
     )
   }, [caseId, permissions])
@@ -114,7 +114,7 @@ export default function CaseDetail({
     setSaving(true)
     setError('')
     try {
-      await apiPost(`/review-cases/${caseId}/assign`)
+      await reviewCasesApi.assign(caseId)
       await refreshAfterAction('Case assigned to you.')
     } catch (actionError) {
       setError(errorMessage(actionError))
@@ -130,7 +130,7 @@ export default function CaseDetail({
     setSaving(true)
     setError('')
     try {
-      await apiPost(`/review-cases/${caseId}/cancel`)
+      await reviewCasesApi.cancel(caseId)
       await refreshAfterAction('Case cancelled.')
     } catch (actionError) {
       setError(errorMessage(actionError))
@@ -144,8 +144,8 @@ export default function CaseDetail({
     setSaving(true)
     setError('')
     try {
-      const correction = await apiPost<{ status: string }>(
-        `/processing-runs/${detail.current_run.processing_run_id}/corrections/batch`,
+      const correction = await processingRunsApi.batchCorrections(
+        detail.current_run.processing_run_id,
         {
           expected_run_id: detail.current_run.processing_run_id,
           corrections: changes.map(({ field, next }) => ({
@@ -219,13 +219,13 @@ export default function CaseDetail({
               document.mime_type.startsWith('image/') ? (
                 <img
                   className="image-preview"
-                  src={`/documents/${document.document_id}/content`}
+                  src={documentsApi.contentUrl(document.document_id)}
                   alt={document.original_filename || 'Uploaded invoice'}
                 />
               ) : (
                 <iframe
                   className="pdf-preview"
-                  src={`/documents/${document.document_id}/content`}
+                  src={documentsApi.contentUrl(document.document_id)}
                   title={`Preview of ${document.original_filename || 'invoice'}`}
                 />
               )

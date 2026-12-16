@@ -1,13 +1,7 @@
 import { useEffect, useState } from 'react'
-import {
-  apiGet,
-  apiPost,
-  ApiError,
-  errorMessage,
-  setCsrfToken,
-  setUnauthorizedHandler,
-} from './api'
 import { isRouteAllowed, navigate, pageTitle, routeFromHash, type Route } from './app/router'
+import { authApi } from './infrastructure/api/auth'
+import { ApiError } from './infrastructure/http/client'
 import type { AuthenticatedUser } from './types'
 import CaseDetail from './pages/CaseDetail'
 import Dashboard from './pages/Dashboard'
@@ -20,7 +14,7 @@ import UploadPage from './pages/UploadPage'
 import UsersPage from './pages/UsersPage'
 import RolesPage from './pages/RolesPage'
 import AuditLogPage from './pages/AuditLogPage'
-import { hasPermission, Permission } from './utils'
+import { errorMessage, hasPermission, Permission } from './utils'
 import './App.css'
 
 
@@ -43,15 +37,15 @@ function App() {
     let active = true
     async function restoreSession() {
       try {
-        const currentUser = await apiGet<AuthenticatedUser>('/auth/me')
-        const csrf = await apiGet<{ csrf_token: string }>('/auth/csrf')
+        const currentUser = await authApi.me()
+        const csrf = await authApi.csrf()
         if (active) {
-          setCsrfToken(csrf.csrf_token)
+          authApi.setCsrfToken(csrf.csrf_token)
           setUser(currentUser)
         }
       } catch (loadError) {
         if (active) {
-          setCsrfToken(null)
+          authApi.setCsrfToken(null)
           if (!(loadError instanceof ApiError) || loadError.status !== 401) {
             setAuthError(errorMessage(loadError))
           }
@@ -67,16 +61,16 @@ function App() {
   }, [])
 
   useEffect(() => {
-    setUnauthorizedHandler(
+    authApi.setUnauthorizedHandler(
       user
         ? () => {
-            setCsrfToken(null)
+            authApi.setCsrfToken(null)
             setAuthError('Your session has expired. Sign in again to continue.')
             setUser(null)
           }
         : null,
     )
-    return () => setUnauthorizedHandler(null)
+    return () => authApi.setUnauthorizedHandler(null)
   }, [user])
 
   useEffect(() => {
@@ -88,16 +82,13 @@ function App() {
     setAuthError('')
     setAuthNotice('')
     try {
-      const loginCsrf = await apiGet<{ csrf_token: string }>('/auth/login-csrf')
-      setCsrfToken(loginCsrf.csrf_token)
-      const response = await apiPost<{ user: AuthenticatedUser; csrf_token: string }>('/auth/login', {
-        username,
-        password,
-      })
-      setCsrfToken(response.csrf_token)
+      const loginCsrf = await authApi.loginCsrf()
+      authApi.setCsrfToken(loginCsrf.csrf_token)
+      const response = await authApi.login(username, password)
+      authApi.setCsrfToken(response.csrf_token)
       setUser(response.user)
     } catch (loginError) {
-      setCsrfToken(null)
+      authApi.setCsrfToken(null)
       setAuthError(errorMessage(loginError))
     }
   }
@@ -105,9 +96,9 @@ function App() {
   async function logout() {
     setAuthError('')
     try {
-      await apiPost<void>('/auth/logout')
+      await authApi.logout()
       setUser(null)
-      setCsrfToken(null)
+      authApi.setCsrfToken(null)
       navigate('dashboard')
     } catch (logoutError) {
       setAuthError(errorMessage(logoutError))
@@ -115,7 +106,7 @@ function App() {
   }
 
   function finishPasswordChange() {
-    setCsrfToken(null)
+    authApi.setCsrfToken(null)
     setAuthError('')
     setAuthNotice('Password changed. Sign in again with your new password.')
     setUser(null)

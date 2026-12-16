@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
-import { apiPost, errorMessage } from '../api'
+import { authApi } from '../infrastructure/api/auth'
 import type { AuthenticatedUser } from '../types'
+import { errorMessage } from '../utils'
 
 export default function PasswordChangeScreen({
   user,
@@ -19,10 +20,7 @@ export default function PasswordChangeScreen({
     setError('')
     setSaving(true)
     try {
-      await apiPost<void>('/auth/change-password', {
-        current_password: currentPassword,
-        new_password: newPassword,
-      })
+      await authApi.changePassword(currentPassword, newPassword)
       onChanged()
     } catch (changeError) {
       setError(errorMessage(changeError))

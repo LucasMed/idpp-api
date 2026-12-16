@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
-import { apiGet, errorMessage } from '../api'
 import StatusBadge from '../components/StatusBadge'
+import { documentsApi } from '../infrastructure/api/documents'
+import { intakeAttemptsApi } from '../infrastructure/api/intakeAttempts'
+import { reviewCasesApi } from '../infrastructure/api/reviewCases'
 import type { AuthenticatedUser, DocumentSummary, IntakeAttempt, ReviewCaseSummary } from '../types'
-import { formatDate, hasPermission, Permission } from '../utils'
+import { errorMessage, formatDate, hasPermission, Permission } from '../utils'
 
 interface DashboardProps {
   user: AuthenticatedUser
@@ -28,13 +30,13 @@ export default function Dashboard({ user, openQueue, openUpload }: DashboardProp
       try {
         const [attemptData, documentData, caseData] = await Promise.all([
           canReadOwnAttempts || canReadAllAttempts
-            ? apiGet<IntakeAttempt[]>('/intake-attempts?limit=8')
+            ? intakeAttemptsApi.list(8)
             : Promise.resolve([]),
           canReadDocuments
-            ? apiGet<DocumentSummary[]>('/documents?limit=8&offset=0')
+            ? documentsApi.list({ limit: 8, offset: 0 })
             : Promise.resolve([]),
           canReadCases
-            ? apiGet<ReviewCaseSummary[]>('/review-cases?limit=100')
+            ? reviewCasesApi.list({ limit: 100 })
             : Promise.resolve([]),
         ])
         if (active) {

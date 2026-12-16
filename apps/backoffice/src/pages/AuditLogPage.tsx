@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { apiGet, errorMessage } from '../api'
+import { auditApi } from '../infrastructure/api/audit'
 import type { AuditEvent } from '../types'
-import { formatDate } from '../utils'
+import { errorMessage, formatDate } from '../utils'
 
 export default function AuditLogPage() {
   const [events, setEvents] = useState<AuditEvent[]>([])
@@ -30,20 +30,18 @@ export default function AuditLogPage() {
     setLoading(true)
     setError('')
     try {
-      const params = new URLSearchParams({ limit: String(limit), offset: String(nextOffset) })
-      const filterAction = filters.action ?? action
-      const filterTargetType = filters.targetType ?? targetType
-      const filterActorUserId = filters.actorUserId ?? actorUserId
-      const filterTargetId = filters.targetId ?? targetId
-      const filterFrom = filters.from ?? from
-      const filterTo = filters.to ?? to
-      if (filterAction.trim()) params.set('action', filterAction.trim())
-      if (filterTargetType.trim()) params.set('target_type', filterTargetType.trim())
-      if (filterActorUserId.trim()) params.set('actor_user_id', filterActorUserId.trim())
-      if (filterTargetId.trim()) params.set('target_id', filterTargetId.trim())
-      if (filterFrom) params.set('from', new Date(filterFrom).toISOString())
-      if (filterTo) params.set('to', new Date(`${filterTo}T23:59:59.999`).toISOString())
-      setEvents(await apiGet<AuditEvent[]>(`/admin/audit-events?${params}`))
+      setEvents(
+        await auditApi.list({
+          limit,
+          offset: nextOffset,
+          action: filters.action ?? action,
+          targetType: filters.targetType ?? targetType,
+          actorUserId: filters.actorUserId ?? actorUserId,
+          targetId: filters.targetId ?? targetId,
+          from: filters.from ?? from,
+          to: filters.to ?? to,
+        }),
+      )
       setOffset(nextOffset)
     } catch (loadError) {
       setError(errorMessage(loadError))
@@ -54,7 +52,7 @@ export default function AuditLogPage() {
 
   useEffect(() => {
     let active = true
-    apiGet<AuditEvent[]>('/admin/audit-events?limit=50&offset=0')
+    auditApi.list({ limit: 50, offset: 0 })
       .then((data) => {
         if (active) setEvents(data)
       })
