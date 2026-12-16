@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
-import { apiGet, errorMessage } from '../api'
 import StatusBadge from '../components/StatusBadge'
+import { documentsApi } from '../infrastructure/api/documents'
+import { reviewCasesApi } from '../infrastructure/api/reviewCases'
 import type { DocumentSummary, ReviewCaseSummary } from '../types'
-import { hasPermission, Permission } from '../utils'
-import { formatDate } from '../utils'
+import { errorMessage, formatDate, hasPermission, Permission } from '../utils'
 
 interface ReviewQueueProps {
   openCase: (caseId: string) => void
@@ -27,14 +27,12 @@ export default function ReviewQueue({ openCase, currentUserId, permissions }: Re
       setLoading(true)
       setError('')
       try {
-        const params = new URLSearchParams({ limit: '100' })
-        if (status !== 'all' && status !== 'active') params.set('status', status)
-        if (assignedOnly) params.set('assigned_to_me', 'true')
         const [caseData, documentData] = await Promise.all([
-          apiGet<ReviewCaseSummary[]>(`/review-cases?${params}`),
-          canReadDocuments
-            ? apiGet<DocumentSummary[]>('/documents?limit=100&offset=0')
-            : Promise.resolve([]),
+          reviewCasesApi.list({
+            status: status !== 'all' && status !== 'active' ? status : undefined,
+            assignedToMe: assignedOnly,
+          }),
+          canReadDocuments ? documentsApi.list() : Promise.resolve([]),
         ])
         if (active) {
           setCases(caseData)

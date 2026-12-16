@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { apiGet, apiPatch, apiPost, errorMessage } from '../api'
 import StatusBadge from '../components/StatusBadge'
+import { rolesApi, type UpdateRolePayload } from '../infrastructure/api/roles'
 import type { PermissionDefinition, RoleDefinition } from '../types'
+import { errorMessage } from '../utils'
 
 const PROTECTED_PERMISSION = 'roles:manage'
 const PROTECTED_ROLE = 'admin'
@@ -48,8 +49,8 @@ export default function RolesPage() {
 
   async function loadRoles() {
     const [roleData, permissionData] = await Promise.all([
-      apiGet<RoleDefinition[]>('/admin/roles'),
-      apiGet<PermissionDefinition[]>('/admin/permissions'),
+      rolesApi.list(),
+      rolesApi.listPermissions(),
     ])
     setRoles(roleData)
     setPermissions(permissionData)
@@ -57,10 +58,7 @@ export default function RolesPage() {
 
   useEffect(() => {
     let active = true
-    Promise.all([
-      apiGet<RoleDefinition[]>('/admin/roles'),
-      apiGet<PermissionDefinition[]>('/admin/permissions'),
-    ])
+    Promise.all([rolesApi.list(), rolesApi.listPermissions()])
       .then(([roleData, permissionData]) => {
         if (!active) return
         setRoles(roleData)
@@ -97,7 +95,7 @@ export default function RolesPage() {
     setNotice('')
     setSaving(true)
     try {
-      const created = await apiPost<RoleDefinition>('/admin/roles', {
+      const created = await rolesApi.create({
         code: code.trim(),
         name: name.trim(),
         description: description.trim() || null,
@@ -118,11 +116,7 @@ export default function RolesPage() {
 
   async function saveRole(event: FormEvent<HTMLFormElement>, role: RoleDefinition) {
     event.preventDefault()
-    const changes: {
-      name?: string
-      description?: string | null
-      permission_codes?: string[]
-    } = {}
+    const changes: UpdateRolePayload = {}
     const nextName = editName.trim()
     if (nextName && nextName !== role.name) changes.name = nextName
     const nextDescription = editDescription.trim() || null
@@ -142,10 +136,7 @@ export default function RolesPage() {
     setNotice('')
     setSaving(true)
     try {
-      const updated = await apiPatch<RoleDefinition>(
-        `/admin/roles/${encodeURIComponent(role.code)}`,
-        changes,
-      )
+      const updated = await rolesApi.update(role.code, changes)
       setEditingCode(null)
       setNotice(`Role ${updated.name} updated.`)
       await loadRoles()
@@ -161,10 +152,7 @@ export default function RolesPage() {
     setNotice('')
     setSaving(true)
     try {
-      const updated = await apiPatch<RoleDefinition>(
-        `/admin/roles/${encodeURIComponent(role.code)}`,
-        { is_active: !role.is_active },
-      )
+      const updated = await rolesApi.update(role.code, { is_active: !role.is_active })
       setNotice(`Role ${updated.name} ${updated.is_active ? 'activated' : 'deactivated'}.`)
       await loadRoles()
     } catch (actionError) {

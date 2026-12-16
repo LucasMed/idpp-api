@@ -1,10 +1,14 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { apiGet, apiPatch, apiPost, errorMessage } from '../api'
 import StatusBadge from '../components/StatusBadge'
+import { rolesApi } from '../infrastructure/api/roles'
+import {
+  usersApi,
+  type CreateUserPayload,
+  type UpdateUserPayload,
+} from '../infrastructure/api/users'
 import type { RoleDefinition, User, UserRole } from '../types'
-import { hasPermission, Permission } from '../utils'
+import { errorMessage, hasPermission, Permission } from '../utils'
 
-type CreatedUserResponse = User & { temporary_password?: string }
 type CreatedTemporaryPassword = { username: string; password: string }
 
 export default function UsersPage({ permissions }: { permissions: string[] }) {
@@ -27,8 +31,8 @@ export default function UsersPage({ permissions }: { permissions: string[] }) {
 
   async function loadUsers() {
     const [userData, roleData] = await Promise.all([
-      canReadUsers ? apiGet<User[]>('/admin/users') : Promise.resolve([]),
-      canManageRoles ? apiGet<RoleDefinition[]>('/admin/roles') : Promise.resolve([]),
+      canReadUsers ? usersApi.list() : Promise.resolve([]),
+      canManageRoles ? rolesApi.list() : Promise.resolve([]),
     ])
     setUsers(userData)
     setRoles(roleData)
@@ -37,8 +41,8 @@ export default function UsersPage({ permissions }: { permissions: string[] }) {
   useEffect(() => {
     let active = true
     Promise.all([
-      canReadUsers ? apiGet<User[]>('/admin/users') : Promise.resolve([]),
-      canManageRoles ? apiGet<RoleDefinition[]>('/admin/roles') : Promise.resolve([]),
+      canReadUsers ? usersApi.list() : Promise.resolve([]),
+      canManageRoles ? rolesApi.list() : Promise.resolve([]),
     ])
       .then(([userData, roleData]) => {
         if (!active) return
@@ -85,9 +89,9 @@ export default function UsersPage({ permissions }: { permissions: string[] }) {
     setCreatedTemporaryPassword(null)
     setSaving(true)
     try {
-      const payload =
+      const payload: CreateUserPayload =
         role === 'admin' ? { username, password, role } : { username, role }
-      const created = await apiPost<CreatedUserResponse>('/admin/users', payload)
+      const created = await usersApi.create(payload)
       setUsername('')
       setPassword('')
       if (created.temporary_password) {
@@ -118,12 +122,12 @@ export default function UsersPage({ permissions }: { permissions: string[] }) {
     }
   }
 
-  async function updateUser(userId: string, changes: Partial<Pick<User, 'username' | 'role' | 'is_active'>>) {
+  async function updateUser(userId: string, changes: UpdateUserPayload) {
     setError('')
     setNotice('')
     setSaving(true)
     try {
-      await apiPatch<User>(`/admin/users/${userId}`, changes)
+      await usersApi.update(userId, changes)
       setNotice('Account updated.')
       await loadUsers()
     } catch (saveError) {
@@ -138,7 +142,7 @@ export default function UsersPage({ permissions }: { permissions: string[] }) {
     setNotice('')
     setSaving(true)
     try {
-      await apiPost<User>(`/admin/users/${userId}/revoke-sessions`)
+      await usersApi.revokeSessions(userId)
       setNotice('Active sessions revoked.')
     } catch (actionError) {
       setError(errorMessage(actionError))
@@ -157,9 +161,7 @@ export default function UsersPage({ permissions }: { permissions: string[] }) {
     setNotice('')
     setSaving(true)
     try {
-      const updated = await apiPost<User>(`/admin/users/${userId}/reset-password`, {
-        temporary_password: temporaryPassword,
-      })
+      const updated = await usersApi.resetPassword(userId, temporaryPassword)
       setTemporaryPasswords((current) => ({ ...current, [userId]: '' }))
       setNotice(`Temporary password set for ${updated.username}.`)
     } catch (actionError) {

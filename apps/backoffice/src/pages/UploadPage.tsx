@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react'
-import { apiPostForm, errorMessage } from '../api'
 import StatusBadge from '../components/StatusBadge'
+import { documentsApi } from '../infrastructure/api/documents'
 import type { UploadResult } from '../types'
+import { errorMessage } from '../utils'
 
 export default function UploadPage({
   openRun,
@@ -23,9 +24,7 @@ export default function UploadPage({
     setResult(null)
     setUploading(true)
     try {
-      const body = new FormData()
-      body.append('file', file)
-      setResult(await apiPostForm<UploadResult>('/documents', body))
+      setResult(await documentsApi.upload(file))
       setFile(null)
       form.reset()
     } catch (uploadError) {

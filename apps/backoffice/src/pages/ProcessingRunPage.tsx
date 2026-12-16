@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { apiGet, errorMessage } from '../api'
 import StatusBadge from '../components/StatusBadge'
+import { processingRunsApi } from '../infrastructure/api/processingRuns'
 import type { ProcessingRun, VerificationResult } from '../types'
-import { hasPermission, humanize, Permission } from '../utils'
+import { errorMessage, hasPermission, humanize, Permission } from '../utils'
 
 interface ProcessingRunPageProps {
   runId: string
@@ -26,9 +26,9 @@ export default function ProcessingRunPage({
     let active = true
     async function load() {
       try {
-        const data = await apiGet<ProcessingRun>(`/processing-runs/${runId}`)
+        const data = await processingRunsApi.get(runId)
         const integrity = hasPermission({ permissions }, Permission.processingRunsVerify)
-          ? await apiGet<VerificationResult>(`/processing-runs/${runId}/verification`)
+          ? await processingRunsApi.verify(runId)
           : null
         if (active) {
           setRun(data)
