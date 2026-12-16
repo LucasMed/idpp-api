@@ -12,6 +12,8 @@ import { authApi } from './infrastructure/api/auth'
 import { documentsApi } from './infrastructure/api/documents'
 import { processingRunsApi } from './infrastructure/api/processingRuns'
 import { reviewCasesApi } from './infrastructure/api/reviewCases'
+import { rolesApi } from './infrastructure/api/roles'
+import { usersApi } from './infrastructure/api/users'
 import CaseDetail from './pages/CaseDetail'
 import Dashboard from './pages/Dashboard'
 import DocumentsPage from './pages/DocumentsPage'
@@ -44,6 +46,15 @@ const CASE_DETAIL_PORTS = {
   reviewCases: reviewCasesApi,
   processingRuns: processingRunsApi,
   documents: documentsApi,
+}
+
+const USERS_PAGE_PORTS = {
+  users: usersApi,
+  roles: rolesApi,
+}
+
+const ROLES_PAGE_PORTS = {
+  roles: rolesApi,
 }
 
 function App() {
@@ -153,8 +164,8 @@ function App() {
               openRun={(id) => navigate(`run/${id}`)}
             />
           )}
-          {route === 'users' && <UsersPage permissions={user.permissions} />}
-          {route === 'roles' && <RolesPage />}
+          {route === 'users' && <UsersPage permissions={user.permissions} ports={USERS_PAGE_PORTS} />}
+          {route === 'roles' && <RolesPage ports={ROLES_PAGE_PORTS} />}
           {route === 'audit' && <AuditLogPage />}
           {caseId && (
             <CaseDetail

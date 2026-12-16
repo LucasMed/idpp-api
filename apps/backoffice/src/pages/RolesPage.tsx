@@ -1,166 +1,41 @@
-import { Fragment, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { Fragment, useMemo } from 'react'
+import type { RolesPagePorts } from '../application/ports/roles'
 import StatusBadge from '../components/StatusBadge'
-import { rolesApi, type UpdateRolePayload } from '../infrastructure/api/roles'
-import type { PermissionDefinition, RoleDefinition } from '../types'
-import { errorMessage } from '../utils'
+import { groupPermissions, isProtectedRole, toggledPermission } from '../domain/roles'
+import { useRolesPage } from '../interfaces/hooks/useRolesPage'
+import type { PermissionDefinition } from '../types'
 
-const PROTECTED_PERMISSION = 'roles:manage'
-const PROTECTED_ROLE = 'admin'
-
-type PermissionGroup = [string, PermissionDefinition[]]
-
-function groupPermissions(permissions: PermissionDefinition[]): PermissionGroup[] {
-  const groups = new Map<string, PermissionDefinition[]>()
-  for (const permission of permissions) {
-    const prefix = permission.code.split(':')[0]
-    const group = groups.get(prefix) ?? []
-    group.push(permission)
-    groups.set(prefix, group)
-  }
-  return [...groups.entries()].sort(([left], [right]) => left.localeCompare(right))
-}
-
-function toggled(current: Set<string>, value: string): Set<string> {
-  const next = new Set(current)
-  if (next.has(value)) next.delete(value)
-  else next.add(value)
-  return next
-}
-
-function sortedCodes(codes: Set<string>): string[] {
-  return [...codes].sort()
-}
-
-export default function RolesPage() {
-  const [roles, setRoles] = useState<RoleDefinition[]>([])
-  const [permissions, setPermissions] = useState<PermissionDefinition[]>([])
-  const [code, setCode] = useState('')
-  const [name, setName] = useState('')
-  const [description, setDescription] = useState('')
-  const [selected, setSelected] = useState<Set<string>>(new Set())
-  const [editingCode, setEditingCode] = useState<string | null>(null)
-  const [editName, setEditName] = useState('')
-  const [editDescription, setEditDescription] = useState('')
-  const [editPermissions, setEditPermissions] = useState<Set<string>>(new Set())
-  const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [saving, setSaving] = useState(false)
-
-  async function loadRoles() {
-    const [roleData, permissionData] = await Promise.all([
-      rolesApi.list(),
-      rolesApi.listPermissions(),
-    ])
-    setRoles(roleData)
-    setPermissions(permissionData)
-  }
-
-  useEffect(() => {
-    let active = true
-    Promise.all([rolesApi.list(), rolesApi.listPermissions()])
-      .then(([roleData, permissionData]) => {
-        if (!active) return
-        setRoles(roleData)
-        setPermissions(permissionData)
-      })
-      .catch((loadError: unknown) => {
-        if (active) setError(errorMessage(loadError))
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
-    return () => {
-      active = false
-    }
-  }, [])
-
-  const assignablePermissions = useMemo(
-    () => permissions.filter((permission) => permission.code !== PROTECTED_PERMISSION),
-    [permissions],
-  )
-
-  function startEditing(role: RoleDefinition) {
-    setError('')
-    setNotice('')
-    setEditingCode(role.code)
-    setEditName(role.name)
-    setEditDescription(role.description ?? '')
-    setEditPermissions(new Set(role.permission_codes))
-  }
-
-  async function createRole(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setError('')
-    setNotice('')
-    setSaving(true)
-    try {
-      const created = await rolesApi.create({
-        code: code.trim(),
-        name: name.trim(),
-        description: description.trim() || null,
-        permission_codes: sortedCodes(selected),
-      })
-      setCode('')
-      setName('')
-      setDescription('')
-      setSelected(new Set())
-      setNotice(`Role ${created.name} created.`)
-      await loadRoles()
-    } catch (saveError) {
-      setError(errorMessage(saveError))
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  async function saveRole(event: FormEvent<HTMLFormElement>, role: RoleDefinition) {
-    event.preventDefault()
-    const changes: UpdateRolePayload = {}
-    const nextName = editName.trim()
-    if (nextName && nextName !== role.name) changes.name = nextName
-    const nextDescription = editDescription.trim() || null
-    if (nextDescription !== (role.description ?? null)) changes.description = nextDescription
-    if (role.code !== PROTECTED_ROLE) {
-      const nextCodes = sortedCodes(editPermissions)
-      const currentCodes = [...role.permission_codes].sort()
-      if (nextCodes.join('|') !== currentCodes.join('|')) changes.permission_codes = nextCodes
-    }
-    if (Object.keys(changes).length === 0) {
-      setNotice('No changes to save.')
-      setEditingCode(null)
-      return
-    }
-
-    setError('')
-    setNotice('')
-    setSaving(true)
-    try {
-      const updated = await rolesApi.update(role.code, changes)
-      setEditingCode(null)
-      setNotice(`Role ${updated.name} updated.`)
-      await loadRoles()
-    } catch (saveError) {
-      setError(errorMessage(saveError))
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  async function toggleRoleActive(role: RoleDefinition) {
-    setError('')
-    setNotice('')
-    setSaving(true)
-    try {
-      const updated = await rolesApi.update(role.code, { is_active: !role.is_active })
-      setNotice(`Role ${updated.name} ${updated.is_active ? 'activated' : 'deactivated'}.`)
-      await loadRoles()
-    } catch (actionError) {
-      setError(errorMessage(actionError))
-    } finally {
-      setSaving(false)
-    }
-  }
+export default function RolesPage({ ports }: { ports: RolesPagePorts }) {
+  const {
+    assignablePermissions,
+    canCreateRole,
+    canSaveRoleEdit,
+    code,
+    createRole,
+    description,
+    editDescription,
+    editName,
+    editPermissions,
+    editingCode,
+    error,
+    loading,
+    name,
+    notice,
+    roles,
+    saveRole,
+    saving,
+    selected,
+    setCode,
+    setDescription,
+    setEditDescription,
+    setEditPermissions,
+    setEditName,
+    setEditingCode,
+    setName,
+    setSelected,
+    startEditing,
+    toggleRoleActive,
+  } = useRolesPage(ports)
 
   return (
     <div className="page-stack">
@@ -181,7 +56,7 @@ export default function RolesPage() {
       <section className="panel">
         <p className="eyebrow">NEW ROLE</p>
         <h2>Create a role</h2>
-        <form className="role-form" onSubmit={createRole}>
+        <form className="role-form" onSubmit={(event) => { event.preventDefault(); void createRole() }}>
           <label>
             <span>Code</span>
             <input
@@ -218,7 +93,7 @@ export default function RolesPage() {
             />
           </div>
           <div className="role-form-actions">
-            <button className="button button-primary" disabled={saving || !code.trim() || !name.trim()} type="submit">
+            <button className="button button-primary" disabled={saving || !canCreateRole} type="submit">
               {saving ? 'Saving…' : 'Create role'}
             </button>
           </div>
@@ -278,7 +153,7 @@ export default function RolesPage() {
                         >
                           Edit
                         </button>
-                        {role.code === PROTECTED_ROLE ? (
+                        {isProtectedRole(role.code) ? (
                           <span className="role-protected">Protected</span>
                         ) : (
                           <button
@@ -299,7 +174,7 @@ export default function RolesPage() {
                     {editingCode === role.code && (
                       <tr>
                         <td colSpan={5}>
-                          <form className="role-edit-form" onSubmit={(event) => void saveRole(event, role)}>
+                          <form className="role-edit-form" onSubmit={(event) => { event.preventDefault(); void saveRole(role) }}>
                             <label>
                               <span>Name</span>
                               <input
@@ -318,7 +193,7 @@ export default function RolesPage() {
                               />
                             </label>
                             <div className="role-wide-field">
-                              {role.code === PROTECTED_ROLE ? (
+                              {isProtectedRole(role.code) ? (
                                 <p className="muted">
                                   The protected admin role always keeps its role-management
                                   permission.
@@ -334,7 +209,7 @@ export default function RolesPage() {
                             <div className="role-form-actions">
                               <button
                                 className="button button-primary button-small"
-                                disabled={saving || !editName.trim()}
+                                disabled={saving || !canSaveRoleEdit}
                                 type="submit"
                               >
                                 Save changes
@@ -386,7 +261,7 @@ function PermissionPicker({
               <label className="check-label" key={permission.code} title={permission.description}>
                 <input
                   checked={selected.has(permission.code)}
-                  onChange={() => onChange(toggled(selected, permission.code))}
+                  onChange={() => onChange(toggledPermission(selected, permission.code))}
                   type="checkbox"
                 />
                 {permission.name}

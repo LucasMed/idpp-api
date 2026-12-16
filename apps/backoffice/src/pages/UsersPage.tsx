@@ -1,176 +1,43 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import type { UsersPagePorts } from '../application/ports/users'
 import StatusBadge from '../components/StatusBadge'
-import { rolesApi } from '../infrastructure/api/roles'
-import {
-  usersApi,
-  type CreateUserPayload,
-  type UpdateUserPayload,
-} from '../infrastructure/api/users'
-import type { RoleDefinition, User, UserRole } from '../types'
-import { hasPermission, Permission } from '../domain/permissions'
-import { errorMessage } from '../utils'
+import { canSaveUsername, isTemporaryPasswordValid, usernameDraftChanged } from '../domain/users'
+import { useUsersPage } from '../interfaces/hooks/useUsersPage'
 
-type CreatedTemporaryPassword = { username: string; password: string }
-
-export default function UsersPage({ permissions }: { permissions: string[] }) {
-  const [users, setUsers] = useState<User[]>([])
-  const [roles, setRoles] = useState<RoleDefinition[]>([])
-  const [draftNames, setDraftNames] = useState<Record<string, string>>({})
-  const [username, setUsername] = useState('')
-  const [password, setPassword] = useState('')
-  const [createdTemporaryPassword, setCreatedTemporaryPassword] =
-    useState<CreatedTemporaryPassword | null>(null)
-  const [role, setRole] = useState<UserRole>('reviewer')
-  const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
-  const [loading, setLoading] = useState(true)
-  const [saving, setSaving] = useState(false)
-  const [temporaryPasswords, setTemporaryPasswords] = useState<Record<string, string>>({})
-  const canReadUsers = hasPermission({ permissions }, Permission.usersRead)
-  const canManageUsers = hasPermission({ permissions }, Permission.usersManage)
-  const canManageRoles = hasPermission({ permissions }, Permission.rolesManage)
-
-  async function loadUsers() {
-    const [userData, roleData] = await Promise.all([
-      canReadUsers ? usersApi.list() : Promise.resolve([]),
-      canManageRoles ? rolesApi.list() : Promise.resolve([]),
-    ])
-    setUsers(userData)
-    setRoles(roleData)
-  }
-
-  useEffect(() => {
-    let active = true
-    Promise.all([
-      canReadUsers ? usersApi.list() : Promise.resolve([]),
-      canManageRoles ? rolesApi.list() : Promise.resolve([]),
-    ])
-      .then(([userData, roleData]) => {
-        if (!active) return
-        setUsers(userData)
-        setRoles(roleData)
-        setRole((current) => {
-          const assignable = roleData.filter(
-            (candidate) =>
-              candidate.is_active &&
-              candidate.permission_codes.every((code) => permissions.includes(code)),
-          )
-          if (assignable.some((candidate) => candidate.code === current)) {
-            return current
-          }
-          const fallback =
-            assignable.find((candidate) => candidate.code === 'reviewer') ??
-            assignable.find((candidate) => candidate.code !== 'admin') ??
-            assignable.find((candidate) => candidate.code === 'admin')
-          return fallback?.code ?? current
-        })
-      })
-      .catch((loadError: unknown) => {
-        if (active) setError(errorMessage(loadError))
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
-    return () => {
-      active = false
-    }
-  }, [canManageRoles, canReadUsers, permissions])
-
-  const assignableRoles = roles.filter(
-    (candidate) =>
-      candidate.is_active &&
-      candidate.permission_codes.every((code) => permissions.includes(code)),
-  )
-  const canCreateAccounts = canManageUsers && canManageRoles
-
-  async function createUser(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setError('')
-    setNotice('')
-    setCreatedTemporaryPassword(null)
-    setSaving(true)
-    try {
-      const payload: CreateUserPayload =
-        role === 'admin' ? { username, password, role } : { username, role }
-      const created = await usersApi.create(payload)
-      setUsername('')
-      setPassword('')
-      if (created.temporary_password) {
-        setCreatedTemporaryPassword({
-          username: created.username,
-          password: created.temporary_password,
-        })
-        setNotice('Account created. Copy the temporary password before sharing it.')
-      } else {
-        setNotice('Account created.')
-      }
-      await loadUsers()
-    } catch (saveError) {
-      setError(errorMessage(saveError))
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  async function copyTemporaryPassword() {
-    if (!createdTemporaryPassword) return
-    setError('')
-    try {
-      await navigator.clipboard.writeText(createdTemporaryPassword.password)
-      setNotice(`Temporary password copied for ${createdTemporaryPassword.username}.`)
-    } catch (copyError) {
-      setError(errorMessage(copyError))
-    }
-  }
-
-  async function updateUser(userId: string, changes: UpdateUserPayload) {
-    setError('')
-    setNotice('')
-    setSaving(true)
-    try {
-      await usersApi.update(userId, changes)
-      setNotice('Account updated.')
-      await loadUsers()
-    } catch (saveError) {
-      setError(errorMessage(saveError))
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  async function revokeSessions(userId: string) {
-    setError('')
-    setNotice('')
-    setSaving(true)
-    try {
-      await usersApi.revokeSessions(userId)
-      setNotice('Active sessions revoked.')
-    } catch (actionError) {
-      setError(errorMessage(actionError))
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  async function resetPassword(userId: string) {
-    const temporaryPassword = temporaryPasswords[userId]?.trim() ?? ''
-    if (temporaryPassword.length < 12) {
-      setError('Temporary passwords must contain at least 12 characters.')
-      return
-    }
-    setError('')
-    setNotice('')
-    setSaving(true)
-    try {
-      const updated = await usersApi.resetPassword(userId, temporaryPassword)
-      setTemporaryPasswords((current) => ({ ...current, [userId]: '' }))
-      setNotice(`Temporary password set for ${updated.username}.`)
-    } catch (actionError) {
-      setError(errorMessage(actionError))
-    } finally {
-      setSaving(false)
-    }
-  }
+export default function UsersPage({
+  permissions,
+  ports,
+}: {
+  permissions: string[]
+  ports: UsersPagePorts
+}) {
+  const {
+    assignableRoles,
+    canCreateAccounts,
+    canManageRoles,
+    canManageUsers,
+    canReadUsers,
+    copyTemporaryPassword,
+    createUser,
+    createdTemporaryPassword,
+    draftNames,
+    error,
+    loading,
+    notice,
+    password,
+    resetPassword,
+    revokeSessions,
+    role,
+    saving,
+    setDraftName,
+    setPassword,
+    setRole,
+    setTemporaryPassword,
+    setUsername,
+    temporaryPasswords,
+    updateUser,
+    username,
+    users,
+  } = useUsersPage(ports, { permissions })
 
   return (
     <div className="page-stack">
@@ -188,7 +55,7 @@ export default function UsersPage({ permissions }: { permissions: string[] }) {
       {canCreateAccounts && <section className="panel">
         <p className="eyebrow">NEW ACCOUNT</p>
         <h2>Create a user</h2>
-        <form className="create-user-form" onSubmit={createUser}>
+        <form className="create-user-form" onSubmit={(event) => { event.preventDefault(); void createUser() }}>
           <label>
             <span>Username</span>
             <input autoComplete="username" maxLength={120} onChange={(event) => setUsername(event.target.value)} required value={username} />
@@ -207,11 +74,7 @@ export default function UsersPage({ permissions }: { permissions: string[] }) {
           <label>
             <span>Role</span>
             <select
-              onChange={(event) => {
-                const nextRole = event.target.value as UserRole
-                setRole(nextRole)
-                if (nextRole !== 'admin') setPassword('')
-              }}
+              onChange={(event) => setRole(event.target.value)}
               required
               value={role}
             >
@@ -266,7 +129,7 @@ export default function UsersPage({ permissions }: { permissions: string[] }) {
                         {canManageUsers ? (
                           <input
                             aria-label={`Username for ${user.username}`}
-                            onChange={(event) => setDraftNames((current) => ({ ...current, [user.id]: event.target.value }))}
+                            onChange={(event) => setDraftName(user.id, event.target.value)}
                             value={nameDraft}
                           />
                         ) : user.username}
@@ -275,7 +138,7 @@ export default function UsersPage({ permissions }: { permissions: string[] }) {
                         {canManageUsers && canManageRoles ? <select
                           aria-label={`Role for ${user.username}`}
                           disabled={saving}
-                          onChange={(event) => void updateUser(user.id, { role: event.target.value as UserRole })}
+                          onChange={(event) => void updateUser(user.id, { role: event.target.value })}
                           value={user.role}
                         >
                           {assignableRoles.map((candidate) => (
@@ -290,10 +153,10 @@ export default function UsersPage({ permissions }: { permissions: string[] }) {
                       </td>
                       <td><StatusBadge status={user.is_active ? 'active' : 'inactive'} /></td>
                       <td className="user-actions">
-                        {canManageUsers && nameDraft.trim() !== user.username && (
+                        {canManageUsers && usernameDraftChanged(user, nameDraft) && (
                           <button
                             className="button button-secondary button-small"
-                            disabled={saving || !nameDraft.trim()}
+                            disabled={saving || !canSaveUsername(nameDraft)}
                             onClick={() => void updateUser(user.id, { username: nameDraft.trim() })}
                             type="button"
                           >Save name</button>
@@ -313,17 +176,14 @@ export default function UsersPage({ permissions }: { permissions: string[] }) {
                         {canManageUsers && <input
                           aria-label={`Temporary password for ${user.username}`}
                           minLength={12}
-                          onChange={(event) => setTemporaryPasswords((current) => ({
-                            ...current,
-                            [user.id]: event.target.value,
-                          }))}
+                          onChange={(event) => setTemporaryPassword(user.id, event.target.value)}
                           placeholder="Temporary password"
                           type="password"
                           value={temporaryPasswords[user.id] ?? ''}
                         />}
                         {canManageUsers && <button
                           className="button button-secondary button-small"
-                          disabled={saving || (temporaryPasswords[user.id]?.trim().length ?? 0) < 12}
+                          disabled={saving || !isTemporaryPasswordValid(temporaryPasswords[user.id] ?? '')}
                           onClick={() => void resetPassword(user.id)}
                           type="button"
                         >Reset password</button>}
