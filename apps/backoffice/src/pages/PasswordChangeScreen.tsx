@@ -1,15 +1,17 @@
 import { useState, type FormEvent } from 'react'
+import type { AuthSessionPort } from '../application/ports/auth'
 import { changePassword } from '../application/useCases/auth'
-import { authApi } from '../infrastructure/api/auth'
 import type { AuthenticatedUser } from '../types'
 import { errorMessage } from '../utils'
 
 export default function PasswordChangeScreen({
   user,
   onChanged,
+  authPort,
 }: {
   user: AuthenticatedUser
   onChanged: () => void
+  authPort: AuthSessionPort
 }) {
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
@@ -21,7 +23,7 @@ export default function PasswordChangeScreen({
     setError('')
     setSaving(true)
     try {
-      await changePassword(authApi, currentPassword, newPassword)
+      await changePassword(authPort, currentPassword, newPassword)
       onChanged()
     } catch (changeError) {
       setError(errorMessage(changeError))

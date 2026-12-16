@@ -8,8 +8,10 @@ import {
   type NavigationRoute,
 } from './domain/permissions'
 import { useAuthSession } from './interfaces/hooks/useAuthSession'
+import { auditApi } from './infrastructure/api/audit'
 import { authApi } from './infrastructure/api/auth'
 import { documentsApi } from './infrastructure/api/documents'
+import { intakeAttemptsApi } from './infrastructure/api/intakeAttempts'
 import { processingRunsApi } from './infrastructure/api/processingRuns'
 import { reviewCasesApi } from './infrastructure/api/reviewCases'
 import { rolesApi } from './infrastructure/api/roles'
@@ -57,6 +59,28 @@ const ROLES_PAGE_PORTS = {
   roles: rolesApi,
 }
 
+const DASHBOARD_PORTS = {
+  intakeAttempts: intakeAttemptsApi,
+  documents: documentsApi,
+  reviewCases: reviewCasesApi,
+}
+
+const DOCUMENTS_PAGE_PORTS = {
+  documents: documentsApi,
+}
+
+const UPLOAD_PAGE_PORTS = {
+  documents: documentsApi,
+}
+
+const PROCESSING_RUN_PAGE_PORTS = {
+  processingRuns: processingRunsApi,
+}
+
+const AUDIT_PAGE_PORTS = {
+  audit: auditApi,
+}
+
 function App() {
   const [route, setRoute] = useState<Route>(routeFromHash)
   const {
@@ -93,7 +117,13 @@ function App() {
     return <LoginScreen error={authError} notice={authNotice} onLogin={login} />
   }
   if (user.must_change_password) {
-    return <PasswordChangeScreen user={user} onChanged={finishPasswordChange} />
+    return (
+      <PasswordChangeScreen
+        authPort={authApi}
+        onChanged={finishPasswordChange}
+        user={user}
+      />
+    )
   }
 
   const caseId = route.startsWith('case/') ? route.slice('case/'.length) : ''
@@ -142,7 +172,12 @@ function App() {
         </header>
         <div className="content">
           {route === 'dashboard' && (
-            <Dashboard user={user} openQueue={() => navigate('queue')} openUpload={() => navigate('upload')} />
+            <Dashboard
+              openQueue={() => navigate('queue')}
+              openUpload={() => navigate('upload')}
+              ports={DASHBOARD_PORTS}
+              user={user}
+            />
           )}
           {route === 'queue' && (
             <ReviewQueue
@@ -156,17 +191,19 @@ function App() {
             <DocumentsPage
               canReadProcessingRuns={hasPermission(user, Permission.processingRunsRead)}
               openRun={(id) => navigate(`run/${id}`)}
+              ports={DOCUMENTS_PAGE_PORTS}
             />
           )}
           {route === 'upload' && (
             <UploadPage
               canReadProcessingRuns={hasPermission(user, Permission.processingRunsRead)}
               openRun={(id) => navigate(`run/${id}`)}
+              ports={UPLOAD_PAGE_PORTS}
             />
           )}
           {route === 'users' && <UsersPage permissions={user.permissions} ports={USERS_PAGE_PORTS} />}
           {route === 'roles' && <RolesPage ports={ROLES_PAGE_PORTS} />}
-          {route === 'audit' && <AuditLogPage />}
+          {route === 'audit' && <AuditLogPage ports={AUDIT_PAGE_PORTS} />}
           {caseId && (
             <CaseDetail
               caseId={caseId}
@@ -189,6 +226,7 @@ function App() {
               }
               openRun={(id) => navigate(`run/${id}`)}
               permissions={user.permissions}
+              ports={PROCESSING_RUN_PAGE_PORTS}
               runId={runId}
             />
           )}

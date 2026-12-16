@@ -1,38 +1,17 @@
-import { useState, type FormEvent } from 'react'
+import type { UploadPagePorts } from '../application/ports/uploads'
 import StatusBadge from '../components/StatusBadge'
-import { documentsApi } from '../infrastructure/api/documents'
-import type { UploadResult } from '../types'
-import { errorMessage } from '../utils'
+import { useUploadPage } from '../interfaces/hooks/useUploadPage'
 
 export default function UploadPage({
   openRun,
   canReadProcessingRuns,
+  ports,
 }: {
   openRun: (runId: string) => void
   canReadProcessingRuns: boolean
+  ports: UploadPagePorts
 }) {
-  const [file, setFile] = useState<File | null>(null)
-  const [result, setResult] = useState<UploadResult | null>(null)
-  const [error, setError] = useState('')
-  const [uploading, setUploading] = useState(false)
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!file) return
-    const form = event.currentTarget
-    setError('')
-    setResult(null)
-    setUploading(true)
-    try {
-      setResult(await documentsApi.upload(file))
-      setFile(null)
-      form.reset()
-    } catch (uploadError) {
-      setError(errorMessage(uploadError))
-    } finally {
-      setUploading(false)
-    }
-  }
+  const { file, result, error, uploading, setFile, submit } = useUploadPage(ports)
 
   return (
     <div className="page-stack">
@@ -44,7 +23,12 @@ export default function UploadPage({
         </div>
       </section>
       <section className="panel upload-panel">
-        <form onSubmit={submit}>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault()
+            void submit(event.currentTarget)
+          }}
+        >
           <label className="dropzone">
             <span className="upload-mark" aria-hidden="true">↑</span>
             <strong>{file ? file.name : 'Choose a document to upload'}</strong>

@@ -1,35 +1,18 @@
-import { useEffect, useState } from 'react'
-import { documentsApi } from '../infrastructure/api/documents'
+import type { DocumentsPagePorts } from '../application/ports/documents'
+import StatusBadge from '../components/StatusBadge'
+import { useDocumentsPage } from '../interfaces/hooks/useDocumentsPage'
 import type { DocumentSummary } from '../types'
-import { errorMessage } from '../utils'
 
 export default function DocumentsPage({
   openRun,
   canReadProcessingRuns,
+  ports,
 }: {
   openRun: (runId: string) => void
   canReadProcessingRuns: boolean
+  ports: DocumentsPagePorts
 }) {
-  const [documents, setDocuments] = useState<DocumentSummary[]>([])
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
-
-  useEffect(() => {
-    let active = true
-    documentsApi.list()
-      .then((data) => {
-        if (active) setDocuments(data)
-      })
-      .catch((loadError: unknown) => {
-        if (active) setError(errorMessage(loadError))
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
-    return () => {
-      active = false
-    }
-  }, [])
+  const { documents, error, loading } = useDocumentsPage(ports)
 
   return (
     <div className="page-stack">
@@ -72,7 +55,7 @@ function DocumentTable({
             <tr key={document.document_id}>
               <td><strong>{document.original_filename || 'Untitled document'}</strong></td>
               <td>{document.submitted_by_username || '—'}</td>
-              <td>{document.latest_run ? <span className={`status-badge status-${document.latest_run.status}`}>{document.latest_run.status.replaceAll('_', ' ')}</span> : '—'}</td>
+              <td>{document.latest_run ? <StatusBadge status={document.latest_run.status} /> : '—'}</td>
               <td>{document.run_count}</td>
               <td>{document.has_corrections ? (document.ai_value_modified ? 'AI value modified' : 'Recorded') : '—'}</td>
               <td>{new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(document.created_at))}</td>
@@ -94,4 +77,3 @@ function DocumentTable({
     </div>
   )
 }
-

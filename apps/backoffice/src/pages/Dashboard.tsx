@@ -1,64 +1,35 @@
-import { useEffect, useState } from 'react'
+import type { DashboardPorts } from '../application/ports/dashboard'
 import StatusBadge from '../components/StatusBadge'
-import { documentsApi } from '../infrastructure/api/documents'
-import { intakeAttemptsApi } from '../infrastructure/api/intakeAttempts'
-import { reviewCasesApi } from '../infrastructure/api/reviewCases'
-import type { AuthenticatedUser, DocumentSummary, IntakeAttempt, ReviewCaseSummary } from '../types'
-import { hasPermission, Permission } from '../domain/permissions'
-import { errorMessage, formatDate } from '../utils'
+import { useDashboard } from '../interfaces/hooks/useDashboard'
+import type { AuthenticatedUser, DocumentSummary, IntakeAttempt } from '../types'
+import { formatDate } from '../utils'
 
 interface DashboardProps {
   user: AuthenticatedUser
   openQueue: () => void
   openUpload: () => void
+  ports: DashboardPorts
 }
 
-export default function Dashboard({ user, openQueue, openUpload }: DashboardProps) {
-  const [documents, setDocuments] = useState<DocumentSummary[]>([])
-  const [cases, setCases] = useState<ReviewCaseSummary[]>([])
-  const [attempts, setAttempts] = useState<IntakeAttempt[]>([])
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
-  const canReadOwnAttempts = hasPermission(user, Permission.intakeAttemptsReadOwn)
-  const canReadAllAttempts = hasPermission(user, Permission.intakeAttemptsReadAll)
-  const canReadDocuments = hasPermission(user, Permission.documentsReadAll)
-  const canReadCases = hasPermission(user, Permission.reviewCasesRead)
-  const submitterView = canReadOwnAttempts && !canReadAllAttempts && !canReadDocuments && !canReadCases
-
-  useEffect(() => {
-    let active = true
-    async function load() {
-      try {
-        const [attemptData, documentData, caseData] = await Promise.all([
-          canReadOwnAttempts || canReadAllAttempts
-            ? intakeAttemptsApi.list(8)
-            : Promise.resolve([]),
-          canReadDocuments
-            ? documentsApi.list({ limit: 8, offset: 0 })
-            : Promise.resolve([]),
-          canReadCases
-            ? reviewCasesApi.list({ limit: 100 })
-            : Promise.resolve([]),
-        ])
-        if (active) {
-          setAttempts(attemptData)
-          setDocuments(documentData)
-          setCases(caseData)
-        }
-      } catch (loadError) {
-        if (active) setError(errorMessage(loadError))
-      } finally {
-        if (active) setLoading(false)
-      }
-    }
-    void load()
-    return () => {
-      active = false
-    }
-  }, [canReadAllAttempts, canReadCases, canReadDocuments, canReadOwnAttempts])
-
-  const activeCases = cases.filter((item) => item.status === 'open' || item.status === 'in_review')
-  const needsReview = documents.filter((item) => item.latest_run?.status === 'needs_review').length
+export default function Dashboard({ user, openQueue, openUpload, ports }: DashboardProps) {
+  const {
+    attempts,
+    documents,
+    error,
+    loading,
+    capabilities,
+    activeCases,
+    needsReview,
+    failedAttempts,
+    activityView,
+  } = useDashboard(ports, { user })
+  const {
+    canReadAllAttempts,
+    canReadCases,
+    canReadDocuments,
+    canUpload,
+    submitterView,
+  } = capabilities
 
   return (
     <div className="page-stack">
@@ -74,7 +45,7 @@ export default function Dashboard({ user, openQueue, openUpload }: DashboardProp
                 : 'Use your available workspace capabilities to process invoice intake.'}
           </p>
         </div>
-        {hasPermission(user, Permission.documentsUpload) && (
+        {canUpload && (
           <button className="button button-primary" onClick={openUpload} type="button">
             Upload invoice
           </button>
@@ -91,13 +62,13 @@ export default function Dashboard({ user, openQueue, openUpload }: DashboardProp
               <Metric label="Submissions" value={attempts.length} note="Recent intake activity" />
               <Metric
                 label="Needs attention"
-                value={attempts.filter((item) => item.status === 'failed').length}
+                value={failedAttempts}
                 note="Failed or rejected attempts"
               />
             </section>
           ) : (
             <section className="metric-grid">
-              {canReadCases && <Metric label="Open cases" value={activeCases.length} note="Awaiting review" />}
+              {canReadCases && <Metric label="Open cases" value={activeCases} note="Awaiting review" />}
               {canReadDocuments && <Metric label="Needs review" value={needsReview} note="Latest documents" />}
               {canReadDocuments && (
                 <Metric
@@ -130,9 +101,9 @@ export default function Dashboard({ user, openQueue, openUpload }: DashboardProp
                 </button>
               )}
             </div>
-            {submitterView || (!canReadDocuments && (canReadOwnAttempts || canReadAllAttempts)) ? (
+            {activityView === 'attempts' ? (
               <AttemptList attempts={attempts} />
-            ) : canReadDocuments ? (
+            ) : activityView === 'documents' ? (
               <DocumentList documents={documents} />
             ) : (
               <p className="empty-state">No overview data is available for this account.</p>

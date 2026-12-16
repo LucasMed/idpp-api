@@ -1,87 +1,22 @@
-import { useEffect, useState, type FormEvent } from 'react'
-import { auditApi } from '../infrastructure/api/audit'
-import type { AuditEvent } from '../types'
-import { errorMessage, formatDate } from '../utils'
+import type { AuditPagePorts } from '../application/ports/audit'
+import { useAuditLogPage } from '../interfaces/hooks/useAuditLogPage'
+import { formatDate } from '../utils'
 
-export default function AuditLogPage() {
-  const [events, setEvents] = useState<AuditEvent[]>([])
-  const [action, setAction] = useState('')
-  const [targetType, setTargetType] = useState('')
-  const [actorUserId, setActorUserId] = useState('')
-  const [targetId, setTargetId] = useState('')
-  const [from, setFrom] = useState('')
-  const [to, setTo] = useState('')
-  const [limit, setLimit] = useState(50)
-  const [offset, setOffset] = useState(0)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-
-  async function loadEvents(
-    nextOffset = offset,
-    filters: {
-      action?: string
-      targetType?: string
-      actorUserId?: string
-      targetId?: string
-      from?: string
-      to?: string
-    } = {},
-  ) {
-    setLoading(true)
-    setError('')
-    try {
-      setEvents(
-        await auditApi.list({
-          limit,
-          offset: nextOffset,
-          action: filters.action ?? action,
-          targetType: filters.targetType ?? targetType,
-          actorUserId: filters.actorUserId ?? actorUserId,
-          targetId: filters.targetId ?? targetId,
-          from: filters.from ?? from,
-          to: filters.to ?? to,
-        }),
-      )
-      setOffset(nextOffset)
-    } catch (loadError) {
-      setError(errorMessage(loadError))
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  useEffect(() => {
-    let active = true
-    auditApi.list({ limit: 50, offset: 0 })
-      .then((data) => {
-        if (active) setEvents(data)
-      })
-      .catch((loadError: unknown) => {
-        if (active) setError(errorMessage(loadError))
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
-    return () => {
-      active = false
-    }
-  }, [])
-
-  function submitFilters(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    void loadEvents(0)
-  }
-
-  function resetFilters() {
-    setAction('')
-    setTargetType('')
-    setActorUserId('')
-    setTargetId('')
-    setFrom('')
-    setTo('')
-    setLimit(50)
-    setOffset(0)
-  }
+export default function AuditLogPage({ ports }: { ports: AuditPagePorts }) {
+  const {
+    events,
+    filters,
+    limit,
+    offset,
+    pageNumber,
+    loading,
+    error,
+    setFilter,
+    applyFilters,
+    resetFilters,
+    goToPreviousPage,
+    goToNextPage,
+  } = useAuditLogPage(ports)
 
   return (
     <div className="page-stack">
@@ -97,30 +32,60 @@ export default function AuditLogPage() {
       {error && <div className="notice notice-error">{error}</div>}
 
       <section className="panel">
-        <form className="audit-filter-grid" onSubmit={submitFilters}>
+        <form
+          className="audit-filter-grid"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void applyFilters()
+          }}
+        >
           <label>
             <span>Action</span>
-            <input onChange={(event) => setAction(event.target.value)} placeholder="user_updated" value={action} />
+            <input
+              onChange={(event) => setFilter('action', event.target.value)}
+              placeholder="user_updated"
+              value={filters.action}
+            />
           </label>
           <label>
             <span>Target type</span>
-            <input onChange={(event) => setTargetType(event.target.value)} placeholder="user" value={targetType} />
+            <input
+              onChange={(event) => setFilter('targetType', event.target.value)}
+              placeholder="user"
+              value={filters.targetType}
+            />
           </label>
           <label>
             <span>Actor user ID</span>
-            <input onChange={(event) => setActorUserId(event.target.value)} placeholder="UUID" value={actorUserId} />
+            <input
+              onChange={(event) => setFilter('actorUserId', event.target.value)}
+              placeholder="UUID"
+              value={filters.actorUserId}
+            />
           </label>
           <label>
             <span>Target ID</span>
-            <input onChange={(event) => setTargetId(event.target.value)} placeholder="UUID" value={targetId} />
+            <input
+              onChange={(event) => setFilter('targetId', event.target.value)}
+              placeholder="UUID"
+              value={filters.targetId}
+            />
           </label>
           <label>
             <span>From</span>
-            <input onChange={(event) => setFrom(event.target.value)} type="date" value={from} />
+            <input
+              onChange={(event) => setFilter('from', event.target.value)}
+              type="date"
+              value={filters.from}
+            />
           </label>
           <label>
             <span>To</span>
-            <input onChange={(event) => setTo(event.target.value)} type="date" value={to} />
+            <input
+              onChange={(event) => setFilter('to', event.target.value)}
+              type="date"
+              value={filters.to}
+            />
           </label>
           <div className="audit-filter-actions">
             <button className="button button-primary" disabled={loading} type="submit">
@@ -128,17 +93,7 @@ export default function AuditLogPage() {
             </button>
             <button
               className="button button-secondary"
-              onClick={() => {
-                resetFilters()
-                void loadEvents(0, {
-                  action: '',
-                  targetType: '',
-                  actorUserId: '',
-                  targetId: '',
-                  from: '',
-                  to: '',
-                })
-              }}
+              onClick={() => void resetFilters()}
               type="button"
             >
               Reset
@@ -192,16 +147,16 @@ export default function AuditLogPage() {
           <button
             className="button button-secondary"
             disabled={loading || offset === 0}
-            onClick={() => void loadEvents(Math.max(0, offset - limit))}
+            onClick={() => void goToPreviousPage()}
             type="button"
           >
             Previous
           </button>
-          <span className="muted">Page {Math.floor(offset / limit) + 1}</span>
+          <span className="muted">Page {pageNumber}</span>
           <button
             className="button button-secondary"
             disabled={loading || events.length < limit}
-            onClick={() => void loadEvents(offset + limit)}
+            onClick={() => void goToNextPage()}
             type="button"
           >
             Next
