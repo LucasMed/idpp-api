@@ -1,15 +1,14 @@
-import { useEffect, useState } from 'react'
+import type { ProcessingRunPagePorts } from '../application/ports/processingRuns'
 import StatusBadge from '../components/StatusBadge'
-import { processingRunsApi } from '../infrastructure/api/processingRuns'
-import type { ProcessingRun, VerificationResult } from '../types'
-import { hasPermission, Permission } from '../domain/permissions'
-import { errorMessage, humanize } from '../utils'
+import { useProcessingRunPage } from '../interfaces/hooks/useProcessingRunPage'
+import { humanize } from '../utils'
 
 interface ProcessingRunPageProps {
   runId: string
   openRun: (runId: string) => void
   goBack: () => void
   permissions: string[]
+  ports: ProcessingRunPagePorts
 }
 
 export default function ProcessingRunPage({
@@ -17,35 +16,12 @@ export default function ProcessingRunPage({
   openRun,
   goBack,
   permissions,
+  ports,
 }: ProcessingRunPageProps) {
-  const [run, setRun] = useState<ProcessingRun | null>(null)
-  const [verification, setVerification] = useState<VerificationResult | null>(null)
-  const [error, setError] = useState('')
-  const [loading, setLoading] = useState(true)
-
-  useEffect(() => {
-    let active = true
-    async function load() {
-      try {
-        const data = await processingRunsApi.get(runId)
-        const integrity = hasPermission({ permissions }, Permission.processingRunsVerify)
-          ? await processingRunsApi.verify(runId)
-          : null
-        if (active) {
-          setRun(data)
-          setVerification(integrity)
-        }
-      } catch (loadError) {
-        if (active) setError(errorMessage(loadError))
-      } finally {
-        if (active) setLoading(false)
-      }
-    }
-    void load()
-    return () => {
-      active = false
-    }
-  }, [permissions, runId])
+  const { run, verification, error, loading, canVerify } = useProcessingRunPage(ports, {
+    runId,
+    permissions,
+  })
 
   if (loading) return <p className="muted">Loading processing run…</p>
   if (!run) {
@@ -135,7 +111,7 @@ export default function ProcessingRunPage({
         </section>
       )}
 
-      {hasPermission({ permissions }, Permission.processingRunsVerify) && (
+      {canVerify && (
       <section className="panel">
         <p className="eyebrow">INTEGRITY AND TRACEABILITY</p>
         <h2>Snapshot verification</h2>
