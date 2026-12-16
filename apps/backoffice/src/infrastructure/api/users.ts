@@ -1,17 +1,13 @@
+import type {
+  CreateUserPayload,
+  CreatedUserResponse,
+  UpdateUserPayload,
+  UsersGateway,
+} from '../../application/ports/users'
 import type { User } from '../../types'
 import { httpClient } from '../http/client'
 
-export interface CreateUserPayload {
-  username: string
-  role: string
-  password?: string
-}
-
-export type UpdateUserPayload = Partial<Pick<User, 'username' | 'role' | 'is_active'>>
-
-export type CreatedUserResponse = User & { temporary_password?: string }
-
-export const usersApi = {
+export const usersApi: UsersGateway = {
   list(): Promise<User[]> {
     return httpClient.get<User[]>('/admin/users')
   },

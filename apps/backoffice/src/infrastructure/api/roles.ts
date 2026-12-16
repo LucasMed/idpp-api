@@ -1,21 +1,12 @@
+import type {
+  CreateRolePayload,
+  RolesGateway,
+  UpdateRolePayload,
+} from '../../application/ports/roles'
 import type { PermissionDefinition, RoleDefinition } from '../../types'
 import { httpClient } from '../http/client'
 
-export interface CreateRolePayload {
-  code: string
-  name: string
-  description: string | null
-  permission_codes: string[]
-}
-
-export interface UpdateRolePayload {
-  name?: string
-  description?: string | null
-  permission_codes?: string[]
-  is_active?: boolean
-}
-
-export const rolesApi = {
+export const rolesApi: RolesGateway = {
   listPermissions(): Promise<PermissionDefinition[]> {
     return httpClient.get<PermissionDefinition[]>('/admin/permissions')
   },
@@ -29,6 +20,9 @@ export const rolesApi = {
   },
 
   update(code: string, changes: UpdateRolePayload): Promise<RoleDefinition> {
-    return httpClient.patch<RoleDefinition>(`/admin/roles/${encodeURIComponent(code)}`, changes)
+    return httpClient.patch<RoleDefinition>(
+      `/admin/roles/${encodeURIComponent(code)}`,
+      changes,
+    )
   },
 }
