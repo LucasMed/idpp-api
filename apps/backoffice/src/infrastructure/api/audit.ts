@@ -1,18 +1,8 @@
 import type { AuditEvent } from '../../types'
+import type { AuditEventQuery, AuditGateway } from '../../application/ports/audit'
 import { httpClient } from '../http/client'
 
-export interface AuditEventQuery {
-  limit?: number
-  offset?: number
-  action?: string
-  targetType?: string
-  actorUserId?: string
-  targetId?: string
-  from?: string
-  to?: string
-}
-
-export const auditApi = {
+export const auditApi: AuditGateway = {
   list(query: AuditEventQuery = {}): Promise<AuditEvent[]> {
     const params = new URLSearchParams({
       limit: String(query.limit ?? 50),
