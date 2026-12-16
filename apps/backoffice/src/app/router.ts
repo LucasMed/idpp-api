@@ -1,6 +1,3 @@
-import type { AuthenticatedUser } from '../types'
-import { hasPermission, Permission } from '../utils'
-
 export type Route =
   | 'dashboard'
   | 'queue'
@@ -24,21 +21,6 @@ export function routeFromHash(): Route {
 
 export function navigate(route: Route): void {
   window.location.hash = `/${route}`
-}
-
-
-export function isRouteAllowed(user: AuthenticatedUser, route: Route): boolean {
-  return (
-    route === 'dashboard' ||
-    (route === 'queue' && hasPermission(user, Permission.reviewCasesRead)) ||
-    (route === 'documents' && hasPermission(user, Permission.documentsReadAll)) ||
-    (route === 'upload' && hasPermission(user, Permission.documentsUpload)) ||
-    (route === 'users' && hasPermission(user, Permission.usersRead)) ||
-    (route === 'roles' && hasPermission(user, Permission.rolesManage)) ||
-    (route === 'audit' && hasPermission(user, Permission.auditRead)) ||
-    (route.startsWith('case/') && hasPermission(user, Permission.reviewCasesRead)) ||
-    (route.startsWith('run/') && hasPermission(user, Permission.processingRunsRead))
-  )
 }
 
 

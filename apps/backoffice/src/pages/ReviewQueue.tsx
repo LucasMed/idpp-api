@@ -3,7 +3,8 @@ import StatusBadge from '../components/StatusBadge'
 import { documentsApi } from '../infrastructure/api/documents'
 import { reviewCasesApi } from '../infrastructure/api/reviewCases'
 import type { DocumentSummary, ReviewCaseSummary } from '../types'
-import { errorMessage, formatDate, hasPermission, Permission } from '../utils'
+import { hasPermission, Permission } from '../domain/permissions'
+import { errorMessage, formatDate } from '../utils'
 
 interface ReviewQueueProps {
   openCase: (caseId: string) => void

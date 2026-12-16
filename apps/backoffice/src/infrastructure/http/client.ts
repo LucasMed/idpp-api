@@ -1,12 +1,4 @@
-export class ApiError extends Error {
-  readonly status: number
-
-  constructor(message: string, status: number) {
-    super(message)
-    this.name = 'ApiError'
-    this.status = status
-  }
-}
+import { ApiError } from '../../application/errors'
 
 export class HttpClient {
   private csrfToken: string | null = null

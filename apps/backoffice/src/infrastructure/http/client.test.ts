@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, HttpClient } from './client'
+import { ApiError } from '../../application/errors'
+import { HttpClient } from './client'
 
 function response(status: number, body = ''): Response {
   return {
