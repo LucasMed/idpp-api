@@ -1,22 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import type { CaseDetailPorts } from '../application/ports/reviewCases'
 import StatusBadge from '../components/StatusBadge'
-import { documentsApi } from '../infrastructure/api/documents'
-import { processingRunsApi } from '../infrastructure/api/processingRuns'
-import { reviewCasesApi } from '../infrastructure/api/reviewCases'
-import type {
-  InvoiceFieldName,
-  ReviewCaseDetail as CaseDetailData,
-  ValidationField,
-  VerificationResult,
-} from '../types'
-import { hasPermission, Permission } from '../domain/permissions'
-import { errorMessage, formatDate, humanize } from '../utils'
+import { useCaseDetail } from '../interfaces/hooks/useCaseDetail'
+import type { InvoiceFieldName, ValidationField } from '../types'
+import { formatDate, humanize } from '../utils'
 
 interface CaseDetailProps {
   caseId: string
   currentUserId: string
   goBack: () => void
   permissions: string[]
+  ports: CaseDetailPorts
 }
 
 const fieldLabels: Record<InvoiceFieldName, string> = {
@@ -41,132 +34,28 @@ export default function CaseDetail({
   currentUserId,
   goBack,
   permissions,
+  ports,
 }: CaseDetailProps) {
-  const [detail, setDetail] = useState<CaseDetailData | null>(null)
-  const [verification, setVerification] = useState<VerificationResult | null>(null)
-  const [values, setValues] = useState<Partial<Record<InvoiceFieldName, string>>>({})
-  const [previewOpen, setPreviewOpen] = useState(false)
-  const [loading, setLoading] = useState(true)
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
-
-  const load = useCallback(async () => {
-    setError('')
-    const data = await reviewCasesApi.get(caseId)
-    setDetail(data)
-    setValues(
-      Object.fromEntries(
-        (data.current_run?.validation?.fields ?? []).map((field) => [
-          field.field,
-          field.validated_value ?? field.value ?? '',
-        ]),
-      ),
-    )
-    setPreviewOpen(false)
-    setVerification(
-      data.current_run && hasPermission({ permissions }, Permission.processingRunsVerify)
-        ? await processingRunsApi.verify(data.current_run.processing_run_id)
-        : null,
-    )
-  }, [caseId, permissions])
-
-  useEffect(() => {
-    let active = true
-    async function initialLoad() {
-      try {
-        await load()
-      } catch (loadError) {
-        if (active) setError(errorMessage(loadError))
-      } finally {
-        if (active) setLoading(false)
-      }
-    }
-    void initialLoad()
-    return () => {
-      active = false
-    }
-  }, [load])
-
-  const validation = detail?.current_run?.validation
-  const changes = useMemo(() => {
-    return (validation?.fields ?? []).flatMap((field) => {
-      const previous = field.validated_value ?? field.value ?? ''
-      const next = (values[field.field] ?? previous).trim()
-      return next && next !== previous ? [{ field, previous, next }] : []
-    })
-  }, [validation, values])
-  const hasBlankCorrection = (validation?.fields ?? []).some((field) => {
-    const previous = field.validated_value ?? field.value ?? ''
-    const next = values[field.field] ?? previous
-    return next !== previous && !next.trim()
-  })
-
-  async function refreshAfterAction(message: string) {
-    try {
-      await load()
-      setNotice(message)
-    } catch (loadError) {
-      setError(errorMessage(loadError))
-    }
-  }
-
-  async function assignToMe() {
-    setSaving(true)
-    setError('')
-    try {
-      await reviewCasesApi.assign(caseId)
-      await refreshAfterAction('Case assigned to you.')
-    } catch (actionError) {
-      setError(errorMessage(actionError))
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  async function cancelCase() {
-    if (!window.confirm('Cancel this review case? This action will be recorded in the audit trail.')) {
-      return
-    }
-    setSaving(true)
-    setError('')
-    try {
-      await reviewCasesApi.cancel(caseId)
-      await refreshAfterAction('Case cancelled.')
-    } catch (actionError) {
-      setError(errorMessage(actionError))
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  async function confirmCorrections() {
-    if (!detail?.current_run || changes.length === 0) return
-    setSaving(true)
-    setError('')
-    try {
-      const correction = await processingRunsApi.batchCorrections(
-        detail.current_run.processing_run_id,
-        {
-          expected_run_id: detail.current_run.processing_run_id,
-          corrections: changes.map(({ field, next }) => ({
-            field: field.field,
-            value: next,
-            source: 'human',
-          })),
-        },
-      )
-      await refreshAfterAction(
-        correction.status === 'completed'
-          ? 'Corrections confirmed. Validation completed and the review case was closed.'
-          : 'Corrections saved as a new run. More review is still required.',
-      )
-    } catch (actionError) {
-      setError(errorMessage(actionError))
-    } finally {
-      setSaving(false)
-    }
-  }
+  const {
+    detail,
+    verification,
+    values,
+    changes,
+    hasBlankCorrection,
+    previewOpen,
+    loading,
+    saving,
+    error,
+    notice,
+    capabilities,
+    actionDisabled,
+    setFieldValue,
+    setPreviewOpen,
+    assignToMe,
+    cancelCase,
+    confirmCorrections,
+    documentContentUrl,
+  } = useCaseDetail(ports, { caseId, permissions })
 
   if (loading) return <p className="muted">Loading case…</p>
   if (!detail) {
@@ -179,12 +68,7 @@ export default function CaseDetail({
   }
 
   const document = detail.document
-  const closed = detail.status === 'resolved' || detail.status === 'cancelled'
-  const canCorrect = hasPermission({ permissions }, Permission.documentsCorrect)
-  const canAssign = hasPermission({ permissions }, Permission.reviewCasesAssign)
-  const canCancel = hasPermission({ permissions }, Permission.reviewCasesCancel)
-  const canVerify = hasPermission({ permissions }, Permission.processingRunsVerify)
-  const canReadIssues = hasPermission({ permissions }, Permission.processingIssuesRead)
+  const validation = detail.current_run?.validation
 
   return (
     <div className="page-stack">
@@ -214,19 +98,17 @@ export default function CaseDetail({
               <div><p className="eyebrow">SOURCE DOCUMENT</p><h2>Invoice preview</h2></div>
               <span className="muted">{document ? formatBytes(document.byte_size) : ''}</span>
             </div>
-          {document &&
-          (hasPermission({ permissions }, Permission.documentsReadAll) ||
-            hasPermission({ permissions }, Permission.documentsReadOwn)) ? (
+          {document && capabilities.canPreviewDocument ? (
               document.mime_type.startsWith('image/') ? (
                 <img
                   className="image-preview"
-                  src={documentsApi.contentUrl(document.document_id)}
+                  src={documentContentUrl(document.document_id)}
                   alt={document.original_filename || 'Uploaded invoice'}
                 />
               ) : (
                 <iframe
                   className="pdf-preview"
-                  src={documentsApi.contentUrl(document.document_id)}
+                  src={documentContentUrl(document.document_id)}
                   title={`Preview of ${document.original_filename || 'invoice'}`}
                 />
               )
@@ -244,22 +126,22 @@ export default function CaseDetail({
               <div className="field-list">
                 {validation.fields.map((field) => (
                   <FieldEditor
-                    disabled={!canCorrect || closed || saving || previewOpen}
+                    disabled={!capabilities.canCorrect || actionDisabled || previewOpen}
                     field={field}
                     key={field.field}
-                    onChange={(value) => setValues((current) => ({ ...current, [field.field]: value }))}
+                    onChange={(value) => setFieldValue(field.field, value)}
                     value={values[field.field] ?? field.validated_value ?? field.value ?? ''}
                   />
                 ))}
               </div>
             )}
 
-            {canCorrect && hasBlankCorrection && (
+            {capabilities.canCorrect && hasBlankCorrection && (
               <p className="notice notice-error">
                 Corrections cannot be blank. Enter a value or restore the detected value.
               </p>
             )}
-            {canCorrect && changes.length > 0 && !previewOpen && !hasBlankCorrection && (
+            {capabilities.canCorrect && changes.length > 0 && !previewOpen && !hasBlankCorrection && (
               <div className="action-row">
                 <span className="muted">{changes.length} unsaved correction(s)</span>
                 <button className="button button-primary" onClick={() => setPreviewOpen(true)} type="button">
@@ -267,7 +149,7 @@ export default function CaseDetail({
                 </button>
               </div>
             )}
-            {canCorrect && previewOpen && changes.length > 0 && (
+            {capabilities.canCorrect && previewOpen && changes.length > 0 && (
               <div className="correction-preview">
                 <div className="section-heading">
                   <div><p className="eyebrow">CONFIRMATION</p><h3>Review corrections</h3></div>
@@ -325,32 +207,32 @@ export default function CaseDetail({
                   : 'Assigned to a reviewer'}
               </p>
             )}
-            {canAssign && (
+            {capabilities.canAssign && (
               <button
                 className="button button-secondary button-full"
-                disabled={closed || saving}
+                disabled={actionDisabled}
                 onClick={() => void assignToMe()}
                 type="button"
               >
                 Assign to me
               </button>
             )}
-            {canCancel && (
+            {capabilities.canCancel && (
               <button
                 className="button button-danger button-full"
-                disabled={closed || saving}
+                disabled={actionDisabled}
                 onClick={() => void cancelCase()}
                 type="button"
               >
                 Cancel case
               </button>
             )}
-            {(canAssign || canCancel) && (
+            {(capabilities.canAssign || capabilities.canCancel) && (
               <p className="form-hint">Case actions are recorded in the audit history.</p>
             )}
           </section>
 
-          {canVerify && (
+          {capabilities.canVerify && (
             <section className="panel">
               <p className="eyebrow">INTEGRITY</p>
               <h2>Verification</h2>
@@ -391,7 +273,7 @@ export default function CaseDetail({
             )}
           </section>
 
-          {canReadIssues && detail.issues.length > 0 && (
+          {capabilities.canReadIssues && detail.issues.length > 0 && (
             <section className="panel">
               <p className="eyebrow">PROCESSING NOTES</p>
               <h2>Issues</h2>

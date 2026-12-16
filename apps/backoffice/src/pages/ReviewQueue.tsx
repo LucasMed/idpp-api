@@ -1,64 +1,33 @@
-import { useEffect, useMemo, useState } from 'react'
+import type { ReviewQueuePorts } from '../application/ports/reviewCases'
 import StatusBadge from '../components/StatusBadge'
-import { documentsApi } from '../infrastructure/api/documents'
-import { reviewCasesApi } from '../infrastructure/api/reviewCases'
-import type { DocumentSummary, ReviewCaseSummary } from '../types'
-import { hasPermission, Permission } from '../domain/permissions'
-import { errorMessage, formatDate } from '../utils'
+import { useReviewQueue } from '../interfaces/hooks/useReviewQueue'
+import { formatDate } from '../utils'
 
 interface ReviewQueueProps {
   openCase: (caseId: string) => void
   currentUserId: string
   permissions: string[]
+  ports: ReviewQueuePorts
 }
 
-export default function ReviewQueue({ openCase, currentUserId, permissions }: ReviewQueueProps) {
-  const [cases, setCases] = useState<ReviewCaseSummary[]>([])
-  const [documents, setDocuments] = useState<DocumentSummary[]>([])
-  const [status, setStatus] = useState('active')
-  const [priority, setPriority] = useState('all')
-  const [assignedOnly, setAssignedOnly] = useState(false)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  const canReadDocuments = hasPermission({ permissions }, Permission.documentsReadAll)
-
-  useEffect(() => {
-    let active = true
-    async function load() {
-      setLoading(true)
-      setError('')
-      try {
-        const [caseData, documentData] = await Promise.all([
-          reviewCasesApi.list({
-            status: status !== 'all' && status !== 'active' ? status : undefined,
-            assignedToMe: assignedOnly,
-          }),
-          canReadDocuments ? documentsApi.list() : Promise.resolve([]),
-        ])
-        if (active) {
-          setCases(caseData)
-          setDocuments(documentData)
-        }
-      } catch (loadError) {
-        if (active) setError(errorMessage(loadError))
-      } finally {
-        if (active) setLoading(false)
-      }
-    }
-    void load()
-    return () => {
-      active = false
-    }
-  }, [assignedOnly, canReadDocuments, status])
-
-  const documentById = useMemo(
-    () => new Map(documents.map((document) => [document.document_id, document])),
-    [documents],
-  )
-  const visibleCases = cases.filter((item) => {
-    const activeStatus = item.status === 'open' || item.status === 'in_review'
-    return (status !== 'active' || activeStatus) && (priority === 'all' || item.priority === priority)
-  })
+export default function ReviewQueue({
+  openCase,
+  currentUserId,
+  permissions,
+  ports,
+}: ReviewQueueProps) {
+  const {
+    documentById,
+    visibleCases,
+    status,
+    priority,
+    assignedOnly,
+    loading,
+    error,
+    setStatus,
+    setPriority,
+    setAssignedOnly,
+  } = useReviewQueue(ports, { permissions })
 
   return (
     <div className="page-stack">
