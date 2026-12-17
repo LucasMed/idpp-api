@@ -6,6 +6,9 @@ from idpp.application.ports.accounts import AccountRepository, PasswordGenerator
 from idpp.application.ports.audit import AuditLog
 from idpp.application.ports.auth import (
     Clock,
+    DeviceRefreshTokenRecord,
+    DeviceSessionRepository,
+    LoginThrottleRepository,
     PasswordHasher,
     PermissionRepository,
     SessionRecord,
@@ -27,8 +30,11 @@ __all__ = [
     "AccountRepository",
     "AuditLog",
     "Clock",
+    "DeviceRefreshTokenRecord",
+    "DeviceSessionRepository",
     "IntakeAttemptRepository",
     "IntakeFailure",
+    "LoginThrottleRepository",
     "PasswordGenerator",
     "PasswordHasher",
     "PermissionRepository",

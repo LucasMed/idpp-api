@@ -175,7 +175,13 @@ class User(Base):
 
 class AuthSession(Base):
     __tablename__ = "auth_sessions"
-    __table_args__ = (Index("ix_auth_sessions_user_active", "user_id", "revoked_at"),)
+    __table_args__ = (
+        Index("ix_auth_sessions_user_active", "user_id", "revoked_at"),
+        CheckConstraint(
+            "session_type IN ('cookie', 'device')",
+            name="ck_auth_sessions_session_type",
+        ),
+    )
 
     id: Mapped[UUID] = mapped_column(PostgreSQLUUID(as_uuid=True), primary_key=True, default=uuid4)
     user_id: Mapped[UUID] = mapped_column(
@@ -184,11 +190,52 @@ class AuthSession(Base):
         nullable=False,
     )
     token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    session_type: Mapped[str] = mapped_column(String(16), nullable=False, default="cookie")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class DeviceRefreshToken(Base):
+    __tablename__ = "device_refresh_tokens"
+    __table_args__ = (
+        CheckConstraint(
+            "length(token_hash) = 64",
+            name="ck_device_refresh_tokens_token_hash_length",
+        ),
+        Index("ix_device_refresh_tokens_session_id", "session_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PostgreSQLUUID(as_uuid=True), primary_key=True, default=uuid4)
+    session_id: Mapped[UUID] = mapped_column(
+        PostgreSQLUUID(as_uuid=True),
+        ForeignKey("auth_sessions.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    rotated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class DeviceLoginAttempt(Base):
+    __tablename__ = "device_login_attempts"
+    __table_args__ = (
+        CheckConstraint("failed_attempts > 0", name="ck_device_login_attempts_positive"),
+        CheckConstraint(
+            "length(username_normalized) BETWEEN 1 AND 120",
+            name="ck_device_login_attempts_username_length",
+        ),
+    )
+
+    username_normalized: Mapped[str] = mapped_column(String(120), primary_key=True)
+    failed_attempts: Mapped[int] = mapped_column(Integer, nullable=False)
+    window_started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class AuditEvent(Base):

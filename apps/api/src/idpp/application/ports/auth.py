@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Protocol
 from uuid import UUID
 
@@ -26,6 +26,17 @@ class SessionRecord:
     user_id: UUID
     token_hash: str
     expires_at: datetime
+    revoked_at: datetime | None
+    session_type: str = "cookie"
+
+
+@dataclass(frozen=True)
+class DeviceRefreshTokenRecord:
+    id: UUID
+    session_id: UUID
+    token_hash: str
+    expires_at: datetime
+    rotated_at: datetime | None
     revoked_at: datetime | None
 
 
@@ -59,6 +70,69 @@ class SessionRepository(Protocol):
     def revoke(self, session_id: UUID, revoked_at: datetime) -> None: ...
 
     def revoke_all_for_user(self, user_id: UUID, revoked_at: datetime) -> None: ...
+
+
+class DeviceSessionRepository(Protocol):
+    def create_session_with_refresh_token(
+        self,
+        *,
+        user_id: UUID,
+        access_token_hash: str,
+        access_expires_at: datetime,
+        refresh_token_hash: str,
+        refresh_expires_at: datetime,
+    ) -> tuple[SessionRecord, DeviceRefreshTokenRecord]: ...
+
+    def find_session_by_access_token_hash(self, token_hash: str) -> SessionRecord | None: ...
+
+    def find_refresh_token_by_hash(
+        self,
+        token_hash: str,
+        *,
+        for_update: bool = False,
+    ) -> DeviceRefreshTokenRecord | None: ...
+
+    def get_session(
+        self,
+        session_id: UUID,
+        *,
+        for_update: bool = False,
+    ) -> SessionRecord | None: ...
+
+    def rotate_refresh_token(
+        self,
+        *,
+        session_id: UUID,
+        previous_refresh_token_id: UUID,
+        new_access_token_hash: str,
+        access_expires_at: datetime,
+        new_refresh_token_hash: str,
+        refresh_expires_at: datetime,
+        rotated_at: datetime,
+    ) -> DeviceRefreshTokenRecord: ...
+
+    def revoke_session(self, session_id: UUID, revoked_at: datetime) -> None: ...
+
+
+class LoginThrottleRepository(Protocol):
+    def retry_after_seconds(
+        self,
+        username_normalized: str,
+        *,
+        now: datetime,
+        window: timedelta,
+        max_attempts: int,
+    ) -> int | None: ...
+
+    def record_failure(
+        self,
+        username_normalized: str,
+        *,
+        now: datetime,
+        window: timedelta,
+    ) -> None: ...
+
+    def clear(self, username_normalized: str) -> None: ...
 
 
 class PermissionRepository(Protocol):

@@ -15,6 +15,7 @@ class AuthenticatedActor:
     role: UserRole | str
     session_id: UUID
     session_token: str = field(repr=False)
+    auth_method: str = "cookie"
 
 
 @dataclass(frozen=True)
