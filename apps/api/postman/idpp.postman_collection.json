@@ -310,6 +310,62 @@
                     "response": []
                 },
                 {
+                    "name": "Change password",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "// Changes the signed-in user's password and invalidates the session (204 clears the cookie).",
+                                    "pm.test('204 No Content, 401 for a wrong current password, or 422 for a weak password', function () {",
+                                    "  pm.expect([204, 401, 422]).to.include(pm.response.code);",
+                                    "});",
+                                    "if (pm.response.code === 204) {",
+                                    "  pm.collectionVariables.set('session_token', '');",
+                                    "  pm.collectionVariables.set('csrf_token', '');",
+                                    "  pm.test('session variables are cleared after the password change', function () {",
+                                    "    pm.expect(pm.collectionVariables.get('session_token')).to.eql('');",
+                                    "  });",
+                                    "}"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrf_token}}"
+                            },
+                            {
+                                "key": "Cookie",
+                                "value": "idpp_session={{session_token}}"
+                            }
+                        ],
+                        "url": "{{base_url}}/auth/change-password",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"current_password\": \"{{current_password}}\",\n  \"new_password\": \"{{changed_password}}\"\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "response": []
+                },
+                {
                     "name": "Device login (save Bearer tokens)",
                     "event": [
                         {
@@ -891,12 +947,87 @@
                         "url": "{{base_url}}/documents?channel=web"
                     },
                     "response": []
+                },
+                {
+                    "name": "Get document content",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "// Streams the stored file. Submitters can only read their own documents (404 otherwise).",
+                                    "pm.test('200 OK, 403, or 404 when missing or unavailable', function () {",
+                                    "  pm.expect([200, 403, 404]).to.include(pm.response.code);",
+                                    "});",
+                                    "if (pm.response.code === 200) {",
+                                    "  pm.test('streams inline content with a content type', function () {",
+                                    "    pm.expect(pm.response.headers.get('Content-Type')).to.be.a('string');",
+                                    "    pm.expect(pm.response.headers.get('Content-Disposition')).to.include('inline');",
+                                    "  });",
+                                    "}"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Cookie",
+                                "value": "idpp_session={{session_token}}"
+                            }
+                        ],
+                        "url": "{{base_url}}/documents/{{document_id}}/content"
+                    },
+                    "response": []
                 }
             ]
         },
         {
             "name": "04 - Processing runs",
             "item": [
+                {
+                    "name": "Get processing run",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('200 OK, 403, or 404 for an unknown run', function () {",
+                                    "  pm.expect([200, 403, 404]).to.include(pm.response.code);",
+                                    "});",
+                                    "if (pm.response.code === 200) {",
+                                    "  var body = pm.response.json();",
+                                    "  pm.test('returns run details with validation', function () {",
+                                    "    pm.expect(body.processing_run_id).to.be.a('string');",
+                                    "    pm.expect(body.document_id).to.be.a('string');",
+                                    "    pm.expect(body.status).to.be.a('string');",
+                                    "    pm.expect(body).to.have.property('validation');",
+                                    "    pm.expect(body).to.have.property('manifest_sha256');",
+                                    "  });",
+                                    "}"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Cookie",
+                                "value": "idpp_session={{session_token}}"
+                            }
+                        ],
+                        "url": "{{base_url}}/processing-runs/{{processing_run_id}}"
+                    },
+                    "response": []
+                },
                 {
                     "name": "Verify processing run",
                     "event": [
@@ -996,6 +1127,65 @@
                             }
                         },
                         "url": "{{base_url}}/processing-runs/{{processing_run_id}}/corrections"
+                    },
+                    "response": []
+                },
+                {
+                    "name": "Correct invoice fields in batch (save correction run)",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "// Applies up to 32 corrections as one new versioned run. expected_run_id is only allowed at the top level.",
+                                    "pm.test('201 Created, 404, 409 when expected_run_id is stale, or 422 for invalid input', function () {",
+                                    "  pm.expect([201, 404, 409, 422]).to.include(pm.response.code);",
+                                    "});",
+                                    "if (pm.response.code === 201) {",
+                                    "  var body = pm.response.json();",
+                                    "  pm.collectionVariables.set('correction_run_id', body.processing_run_id);",
+                                    "  pm.test('returns a single versioned correction run', function () {",
+                                    "    pm.expect(body.parent_run_id).to.be.a('string');",
+                                    "    pm.expect(body.status).to.be.oneOf(['completed', 'needs_review']);",
+                                    "    pm.expect(body.validation_sha256).to.be.a('string');",
+                                    "    pm.expect(body.validation.fields).to.be.an('array');",
+                                    "  });",
+                                    "}"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-CSRF-Token",
+                                "value": "{{csrf_token}}"
+                            },
+                            {
+                                "key": "Cookie",
+                                "value": "idpp_session={{session_token}}"
+                            }
+                        ],
+                        "url": "{{base_url}}/processing-runs/{{processing_run_id}}/corrections/batch",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"corrections\": [\n    {\n      \"field\": \"{{correction_field}}\",\n      \"value\": \"{{correction_value}}\",\n      \"source\": \"{{correction_source}}\"\n    }\n  ],\n  \"expected_run_id\": {{expected_run_id}}\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
                     },
                     "response": []
                 }
@@ -1540,6 +1730,16 @@
         {
             "key": "device_refresh_expires_at",
             "value": "",
+            "type": "string"
+        },
+        {
+            "key": "current_password",
+            "value": "REPLACE_WITH_CURRENT_PASSWORD",
+            "type": "string"
+        },
+        {
+            "key": "changed_password",
+            "value": "REPLACE_WITH_NEW_PASSWORD_MIN_12_CHARS",
             "type": "string"
         },
         {
