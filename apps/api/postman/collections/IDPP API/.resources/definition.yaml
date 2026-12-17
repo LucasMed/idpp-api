@@ -8,6 +8,8 @@ description: |-
   2. POST /auth/login saves the idpp_session cookie value and the session CSRF token (it also refreshes the pre-login CSRF token automatically, so it works when run alone).
   3. Authenticated requests send the session with an explicit Cookie header and send X-CSRF-Token on mutating requests.
 
+  Device Bearer requests in 01 - Auth store opaque access and refresh tokens in collection variables: Device login saves a new pair, Device refresh rotates it, and Device logout revokes the device session family with an Authorization: Bearer header (no cookie or CSRF token).
+
   Why the explicit Cookie header: the API sets every cookie with the Secure attribute, and Postman does not send Secure cookies over http://localhost. This collection captures cookie values in collection variables and sends them with an explicit Cookie header instead of relying on Postman's cookie jar.
 
   Before running:
@@ -26,6 +28,10 @@ variables:
   session_token: ""
   csrf_token: ""
   session_user_id: ""
+  device_access_token: ""
+  device_refresh_token: ""
+  device_access_expires_at: ""
+  device_refresh_expires_at: ""
   new_username: REPLACE_WITH_NEW_USERNAME
   new_password: REPLACE_WITH_NEW_PASSWORD
   new_role: reviewer

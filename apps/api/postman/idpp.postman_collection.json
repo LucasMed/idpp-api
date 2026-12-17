@@ -1,7 +1,7 @@
 {
     "info": {
         "name": "IDPP API",
-        "description": "Postman collection for the IDPP (Internal invoice document processing platform) FastAPI endpoints.\n\nRun the requests in order, or use the Collection Runner. The auth requests save everything later requests need into collection variables:\n\n1. GET /auth/login-csrf saves the pre-login CSRF token and the idpp_login_nonce cookie value.\n2. POST /auth/login saves the idpp_session cookie value and the session CSRF token (it also refreshes the pre-login CSRF token automatically, so it works when run alone).\n3. Authenticated requests send the session with an explicit Cookie header and send X-CSRF-Token on mutating requests.\n\nWhy the explicit Cookie header: the API sets every cookie with the Secure attribute, and Postman does not send Secure cookies over http://localhost. This collection captures cookie values in collection variables and sends them with an explicit Cookie header instead of relying on Postman's cookie jar.\n\nBefore running:\n- Set admin_username and admin_password to an existing administrator account.\n- Set upload_file to an absolute path of a PDF/PNG/JPEG, or pick the file manually in POST /documents. POST /documents needs a local Ollama instance for structured extraction; otherwise it returns 503 after persisting the run.\n- After POST /documents saves `processing_run_id`, you can verify the run or submit a human correction from 04 - Processing runs.\n- POST /admin/users returns 409 if postman_reviewer already exists. Change new_username between runs.\n\nCollection variables can be edited in the collection's Variables tab. No environment file is required.",
+        "description": "Postman collection for the IDPP (Internal invoice document processing platform) FastAPI endpoints.\n\nRun the requests in order, or use the Collection Runner. The auth requests save everything later requests need into collection variables:\n\n1. GET /auth/login-csrf saves the pre-login CSRF token and the idpp_login_nonce cookie value.\n2. POST /auth/login saves the idpp_session cookie value and the session CSRF token (it also refreshes the pre-login CSRF token automatically, so it works when run alone).\n3. Authenticated requests send the session with an explicit Cookie header and send X-CSRF-Token on mutating requests.\n\nDevice Bearer requests in 01 - Auth store opaque access and refresh tokens in collection variables: Device login saves a new pair, Device refresh rotates it, and Device logout revokes the device session family with an Authorization: Bearer header (no cookie or CSRF token).\n\nWhy the explicit Cookie header: the API sets every cookie with the Secure attribute, and Postman does not send Secure cookies over http://localhost. This collection captures cookie values in collection variables and sends them with an explicit Cookie header instead of relying on Postman's cookie jar.\n\nBefore running:\n- Set admin_username and admin_password to an existing administrator account.\n- Set upload_file to an absolute path of a PDF/PNG/JPEG, or pick the file manually in POST /documents. POST /documents needs a local Ollama instance for structured extraction; otherwise it returns 503 after persisting the run.\n- After POST /documents saves `processing_run_id`, you can verify the run or submit a human correction from 04 - Processing runs.\n- POST /admin/users returns 409 if postman_reviewer already exists. Change new_username between runs.\n\nCollection variables can be edited in the collection's Variables tab. No environment file is required.",
         "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
     },
     "item": [
@@ -306,6 +306,157 @@
                             }
                         ],
                         "url": "{{base_url}}/auth/logout"
+                    },
+                    "response": []
+                },
+                {
+                    "name": "Device login (save Bearer tokens)",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('200 OK', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "});",
+                                    "if (pm.response.code === 200) {",
+                                    "  var body = pm.response.json();",
+                                    "  pm.collectionVariables.set('device_access_token', body.access_token);",
+                                    "  pm.collectionVariables.set('device_refresh_token', body.refresh_token);",
+                                    "  pm.collectionVariables.set('device_access_expires_at', body.access_expires_at);",
+                                    "  pm.collectionVariables.set('device_refresh_expires_at', body.refresh_expires_at);",
+                                    "  if (body.user && body.user.id) pm.collectionVariables.set('session_user_id', body.user.id);",
+                                    "  pm.test('returns a Bearer token pair and permissions', function () {",
+                                    "    pm.expect(body.token_type).to.eql('Bearer');",
+                                    "    pm.expect(body.access_token).to.be.a('string');",
+                                    "    pm.expect(body.refresh_token).to.be.a('string');",
+                                    "    pm.expect(body.access_token).to.not.eql(body.refresh_token);",
+                                    "    pm.expect(body.user.permissions).to.be.an('array');",
+                                    "    pm.expect(!!pm.collectionVariables.get('device_access_token')).to.be.true;",
+                                    "    pm.expect(!!pm.collectionVariables.get('device_refresh_token')).to.be.true;",
+                                    "  });",
+                                    "}"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": "{{base_url}}/auth/device/login",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"username\": \"{{admin_username}}\",\n  \"password\": \"{{admin_password}}\"\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "response": []
+                },
+                {
+                    "name": "Device refresh (rotate Bearer tokens)",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('200 OK', function () {",
+                                    "  pm.response.to.have.status(200);",
+                                    "});",
+                                    "if (pm.response.code === 200) {",
+                                    "  var body = pm.response.json();",
+                                    "  var rotatedAccess = body.access_token;",
+                                    "  var rotatedRefresh = body.refresh_token;",
+                                    "  pm.test('rotates the access and refresh token pair', function () {",
+                                    "    pm.expect(body.token_type).to.eql('Bearer');",
+                                    "    pm.expect(rotatedAccess).to.be.a('string');",
+                                    "    pm.expect(rotatedRefresh).to.be.a('string');",
+                                    "    pm.expect(rotatedAccess).to.not.eql(pm.collectionVariables.get('device_access_token'));",
+                                    "    pm.expect(rotatedRefresh).to.not.eql(pm.collectionVariables.get('device_refresh_token'));",
+                                    "  });",
+                                    "  pm.collectionVariables.set('device_access_token', rotatedAccess);",
+                                    "  pm.collectionVariables.set('device_refresh_token', rotatedRefresh);",
+                                    "  pm.collectionVariables.set('device_access_expires_at', body.access_expires_at);",
+                                    "  pm.collectionVariables.set('device_refresh_expires_at', body.refresh_expires_at);",
+                                    "  if (body.user && body.user.id) pm.collectionVariables.set('session_user_id', body.user.id);",
+                                    "}"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": "{{base_url}}/auth/device/refresh",
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"refresh_token\": \"{{device_refresh_token}}\"\n}",
+                            "options": {
+                                "raw": {
+                                    "language": "json"
+                                }
+                            }
+                        }
+                    },
+                    "response": []
+                },
+                {
+                    "name": "Device logout (revoke Bearer session)",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('204 No Content', function () {",
+                                    "  pm.response.to.have.status(204);",
+                                    "});",
+                                    "if (pm.response.code === 204) {",
+                                    "  pm.collectionVariables.set('device_access_token', '');",
+                                    "  pm.collectionVariables.set('device_refresh_token', '');",
+                                    "  pm.collectionVariables.set('device_access_expires_at', '');",
+                                    "  pm.collectionVariables.set('device_refresh_expires_at', '');",
+                                    "}"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Authorization",
+                                "value": "Bearer {{device_access_token}}"
+                            }
+                        ],
+                        "url": "{{base_url}}/auth/device/logout"
                     },
                     "response": []
                 }
@@ -1368,6 +1519,26 @@
         },
         {
             "key": "session_user_id",
+            "value": "",
+            "type": "string"
+        },
+        {
+            "key": "device_access_token",
+            "value": "",
+            "type": "string"
+        },
+        {
+            "key": "device_refresh_token",
+            "value": "",
+            "type": "string"
+        },
+        {
+            "key": "device_access_expires_at",
+            "value": "",
+            "type": "string"
+        },
+        {
+            "key": "device_refresh_expires_at",
             "value": "",
             "type": "string"
         },

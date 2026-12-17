@@ -162,7 +162,7 @@ All state-changing authenticated operations derive the actor from the validated 
 
 Mutating endpoints marked `+ CSRF` require `X-CSRF-Token` only for cookie-authenticated requests. Requests authenticated with `Authorization: Bearer <access_token>` are exempt and must not use the cookie/CSRF flow. When an `Authorization` header is present, the API resolves the actor from that header instead of the session cookie.
 
-A ready-to-run Postman collection is included in `postman/`. It stores session/CSRF values in collection variables and covers the auth, upload, correction, verification, and backoffice read flows.
+A ready-to-run Postman collection is included in `postman/`. It stores cookie-session/CSRF values and device Bearer tokens in collection variables and covers the cookie and device auth flows, upload, correction, verification, and backoffice read flows.
 
 ## Authentication and authorization
 

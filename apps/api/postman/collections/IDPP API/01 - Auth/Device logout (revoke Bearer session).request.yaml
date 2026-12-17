@@ -1,0 +1,20 @@
+$kind: http-request
+url: "{{base_url}}/auth/device/logout"
+method: POST
+headers:
+  Accept: application/json
+  Authorization: Bearer {{device_access_token}}
+scripts:
+  - type: afterResponse
+    code: |-
+      pm.test('204 No Content', function () {
+        pm.response.to.have.status(204);
+      });
+      if (pm.response.code === 204) {
+        pm.collectionVariables.set('device_access_token', '');
+        pm.collectionVariables.set('device_refresh_token', '');
+        pm.collectionVariables.set('device_access_expires_at', '');
+        pm.collectionVariables.set('device_refresh_expires_at', '');
+      }
+    language: text/javascript
+order: 8000
