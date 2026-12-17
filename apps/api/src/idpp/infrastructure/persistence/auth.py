@@ -6,7 +6,8 @@ import math
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import case, delete, select, update
+from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.orm import Session
 
 from idpp.application.ports.auth import (
@@ -277,7 +278,7 @@ class SqlAlchemyLoginThrottleRepository:
     def __init__(self, session: Session) -> None:
         self._session = session
 
-    def retry_after_seconds(
+    def claim_attempt(
         self,
         username_normalized: str,
         *,
@@ -285,40 +286,39 @@ class SqlAlchemyLoginThrottleRepository:
         window: timedelta,
         max_attempts: int,
     ) -> int | None:
+        cutoff = now - window
+        window_expired = DeviceLoginAttempt.window_started_at <= cutoff
+        statement = (
+            postgresql_insert(DeviceLoginAttempt)
+            .values(
+                username_normalized=username_normalized,
+                failed_attempts=1,
+                window_started_at=now,
+            )
+            .on_conflict_do_update(
+                index_elements=[DeviceLoginAttempt.username_normalized],
+                set_={
+                    "failed_attempts": case(
+                        (window_expired, 1),
+                        else_=DeviceLoginAttempt.failed_attempts + 1,
+                    ),
+                    "window_started_at": case(
+                        (window_expired, now),
+                        else_=DeviceLoginAttempt.window_started_at,
+                    ),
+                },
+                where=window_expired | (DeviceLoginAttempt.failed_attempts < max_attempts),
+            )
+            .returning(DeviceLoginAttempt.username_normalized)
+        )
+        if self._session.execute(statement).first() is not None:
+            self._session.flush()
+            return None
         attempt = self._session.get(DeviceLoginAttempt, username_normalized)
         if attempt is None:
             return None
         window_end = attempt.window_started_at + window
-        if window_end <= now or attempt.failed_attempts < max_attempts:
-            return None
         return max(1, math.ceil((window_end - now).total_seconds()))
-
-    def record_failure(
-        self,
-        username_normalized: str,
-        *,
-        now: datetime,
-        window: timedelta,
-    ) -> None:
-        attempt = self._session.get(
-            DeviceLoginAttempt,
-            username_normalized,
-            with_for_update=True,
-        )
-        if attempt is None:
-            self._session.add(
-                DeviceLoginAttempt(
-                    username_normalized=username_normalized,
-                    failed_attempts=1,
-                    window_started_at=now,
-                )
-            )
-        elif attempt.window_started_at + window <= now:
-            attempt.failed_attempts = 1
-            attempt.window_started_at = now
-        else:
-            attempt.failed_attempts += 1
-        self._session.flush()
 
     def clear(self, username_normalized: str) -> None:
         self._session.execute(

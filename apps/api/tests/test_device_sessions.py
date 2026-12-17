@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from threading import Barrier
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -431,6 +433,35 @@ def test_device_login_is_throttled_after_repeated_failures(
     assert device_login(client, "throttled-user").status_code == 200
     with Session(engine) as session:
         assert session.get(DeviceLoginAttempt, "throttled-user") is None
+
+
+def test_concurrent_failed_device_logins_are_throttled_without_server_errors(
+    client: TestClient,
+    engine,
+) -> None:
+    create_test_user(engine, "concurrent-user", role=UserRole.SUBMITTER)
+    workers = 8
+    barrier = Barrier(workers)
+
+    def attempt() -> int:
+        worker_client = TestClient(client.app, base_url="https://testserver")
+        try:
+            barrier.wait(timeout=5)
+            response = device_login(worker_client, "concurrent-user", "wrong password")
+            return response.status_code
+        finally:
+            worker_client.close()
+
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        statuses = list(executor.map(lambda _: attempt(), range(workers)))
+
+    assert statuses.count(500) == 0
+    assert statuses.count(401) == 5
+    assert statuses.count(429) == workers - 5
+    with Session(engine) as session:
+        attempt_row = session.get(DeviceLoginAttempt, "concurrent-user")
+        assert attempt_row is not None
+        assert attempt_row.failed_attempts == 5
 
 
 def test_openapi_lists_device_session_endpoints(client: TestClient) -> None:

@@ -115,7 +115,7 @@ class DeviceSessionRepository(Protocol):
 
 
 class LoginThrottleRepository(Protocol):
-    def retry_after_seconds(
+    def claim_attempt(
         self,
         username_normalized: str,
         *,
@@ -123,14 +123,6 @@ class LoginThrottleRepository(Protocol):
         window: timedelta,
         max_attempts: int,
     ) -> int | None: ...
-
-    def record_failure(
-        self,
-        username_normalized: str,
-        *,
-        now: datetime,
-        window: timedelta,
-    ) -> None: ...
 
     def clear(self, username_normalized: str) -> None: ...
 

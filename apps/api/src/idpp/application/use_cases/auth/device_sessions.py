@@ -83,7 +83,7 @@ class DeviceLogin:
 
         throttle_key = _throttle_key(username, username_normalized)
         now = self._clock.now()
-        retry_after = self._throttles.retry_after_seconds(
+        retry_after = self._throttles.claim_attempt(
             throttle_key,
             now=now,
             window=throttle_window,
@@ -100,7 +100,6 @@ class DeviceLogin:
         password_hash = user.password_hash if user is not None else self._hasher.dummy_hash()
         password_valid = self._hasher.verify(password_hash, password)
         if user is None or not user.is_active or not password_valid:
-            self._throttles.record_failure(throttle_key, now=now, window=throttle_window)
             raise InvalidCredentials
 
         access_token = self._tokens.new_session_token()
