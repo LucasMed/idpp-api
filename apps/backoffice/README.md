@@ -66,6 +66,32 @@ Open the local URL printed by Vite (by default
 [`http://localhost:5173`](http://localhost:5173)) and sign in with the
 administrator created above.
 
+## Architecture and layer boundaries
+
+The backoffice follows a lightweight layered structure adapted from Clean
+Architecture:
+
+| Layer | Location | Responsibility |
+|---|---|---|
+| Domain | `src/domain/` | Pure rules, permission policy, view models, and formatting helpers. No React, browser/fetch APIs, or infrastructure imports. |
+| Application | `src/application/` | Plain-function use cases, gateway ports, and payload types. Depends only inward on domain and shared types. |
+| Interfaces | `src/interfaces/`, `src/pages/`, `src/components/` | React pages, controller hooks, presenters, and status components. Calls use cases through ports; no direct infrastructure imports. |
+| Infrastructure | `src/infrastructure/` | Typed HTTP client plus feature gateways and DTO mapping. |
+| App | `src/App.tsx` | Composition root that wires infrastructure gateways into page ports and owns the shell and routing. |
+
+Dependencies point inward: `app -> interfaces -> application -> domain` and
+`app -> infrastructure -> application`. `src/App.tsx` stays the only wiring
+point that composes infrastructure gateways with pages. The API remains the
+authorization and validation boundary; frontend domain rules are presentation
+and UX helpers, not server-side security controls.
+
+`npm run check:boundaries` runs `scripts/check-boundaries.mjs`. It fails if
+production files under `src/domain/` or `src/application/` import React, fetch
+libraries, browser globals, or infrastructure/presentation layers, or if
+presentation folders import `src/infrastructure/`. `npm test` includes the same
+boundary test alongside unit tests for domain rules, use cases, and controller
+hooks using fake gateways.
+
 ## Development commands
 
 Run these from `apps/backoffice/`:
@@ -75,7 +101,8 @@ Run these from `apps/backoffice/`:
 | `npm run dev` | Start the Vite development server. |
 | `npm run typecheck` | Run the TypeScript project check. |
 | `npm run lint` | Lint the React and TypeScript source. |
-| `npm test` | Run the Vitest test suite once. |
+| `npm run check:boundaries` | Verify layer dependency boundaries. |
+| `npm test` | Run the boundary check and Vitest test suite once. |
 | `npm run build` | Type-check and create production assets in `dist/`. |
 | `npm run preview` | Preview the production build locally. |
 
