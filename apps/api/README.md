@@ -12,11 +12,12 @@ workspace Docker Compose files are found.
 
 - Local administrator, reviewer, and submitter accounts with Argon2id password hashing.
 - Revocable, server-side sessions using secure cookies and CSRF protection.
+- Device Bearer sessions with opaque access and rotating refresh tokens, reuse detection, throttling, and server-side revocation.
 - Administrator-only user management, including protection against disabling or demoting the last active administrator.
 - PDF, JPEG, and PNG invoice intake with a configurable size limit, content-signature checks, SHA-256 metadata, and private local filesystem storage.
 - Native PDF text extraction and Tesseract 5.5.5 OCR for scanned PDF pages and images.
 - Pydantic-validated invoice-header and totals proposals through local Ollama using `qwen3.5:4b`.
-- PostgreSQL records for users, sessions, audit events, documents, processing runs, extracted pages, and evidence fragments.
+- PostgreSQL records for users, cookie and device sessions, refresh-token rotation chains, login throttling, audit events, documents, processing runs, extracted pages, and evidence fragments.
 - Alembic schema migrations and Docker Compose development/test database configurations.
 - Standalone React + TypeScript + Vite backoffice in [`../backoffice/`](../backoffice/) for login, invoice intake, case review, corrections, verification, audit history, and user management.
 - Backoffice read endpoints for intake attempts, processing issues, and the reviewer case queue.
@@ -102,6 +103,10 @@ Application settings use the `IDPP_` environment-variable prefix and are loaded 
 | `IDPP_COOKIE_SAMESITE` | No | `lax` | Session-cookie policy: `lax` or `strict`. |
 | `IDPP_SESSION_COOKIE_NAME` | No | `idpp_session` | Name of the authenticated session cookie. |
 | `IDPP_LOGIN_NONCE_COOKIE_NAME` | No | `idpp_login_nonce` | Name of the pre-login CSRF nonce cookie. |
+| `IDPP_DEVICE_ACCESS_TOKEN_TTL_SECONDS` | No | `900` | Device Bearer access-token lifetime in seconds; accepted range is 30–3600. |
+| `IDPP_DEVICE_REFRESH_TOKEN_TTL_SECONDS` | No | `2592000` (30 days) | Device refresh-token lifetime in seconds; accepted range is 300–31536000. |
+| `IDPP_DEVICE_LOGIN_MAX_ATTEMPTS` | No | `5` | Failed device logins per username allowed in one throttling window; accepted range is 1–100. |
+| `IDPP_DEVICE_LOGIN_WINDOW_SECONDS` | No | `900` | Device login throttling window in seconds; accepted range is 1–86400. |
 | `IDPP_INVOICE_PROVIDER` | No | `ollama` | Invoice extraction provider selection. Only `ollama` is supported today; an unknown value fails at startup. |
 | `IDPP_OLLAMA_BASE_URL` | No | `http://localhost:11434` | Local Ollama HTTP endpoint; only loopback hosts are accepted, and redirects are rejected. |
 | `IDPP_OLLAMA_MODEL` | No | `qwen3.5:4b` | Ollama model used to propose structured invoice fields. |
@@ -119,10 +124,13 @@ See [`../../.env.example`](../../.env.example) for the workspace's local-develop
 |---|---|---|---|
 | `GET` | `/healthz` | Public | Health check. |
 | `GET` | `/auth/login-csrf` | Public | Issues the pre-login CSRF token and nonce cookie. |
-| `POST` | `/auth/login` | Public + pre-login CSRF | Authenticates a user and creates a session. The returned `user` includes its effective `permissions` as permission-code strings. |
-| `GET` | `/auth/csrf` | Authenticated | Returns the CSRF token for the current session. |
-| `GET` | `/auth/me` | Authenticated | Returns the current user's public account details and effective `permissions` as permission-code strings, recalculated from the active assigned role. |
-| `POST` | `/auth/logout` | Authenticated + CSRF | Revokes the current session. |
+| `POST` | `/auth/login` | Public + pre-login CSRF | Authenticates a user and creates a cookie session. The returned `user` includes its effective `permissions` as permission-code strings. |
+| `POST` | `/auth/device/login` | Public | Authenticates a user and creates a device Bearer session. Returns `token_type`, `user`, `access_token`, `access_expires_at`, `refresh_token`, and `refresh_expires_at`; sets no cookie and requires no CSRF token. Repeated failures return `429` with `Retry-After`. |
+| `POST` | `/auth/device/refresh` | Public | Accepts `refresh_token` and rotates the device session to a new access/refresh pair. Returns the same shape as device login. Invalid, expired, revoked, or reused tokens return `401`. |
+| `POST` | `/auth/device/logout` | Bearer-authenticated | Revokes the current device session family and its refresh tokens and records an audit event. |
+| `GET` | `/auth/csrf` | Authenticated | Returns the CSRF token for the current cookie session. |
+| `GET` | `/auth/me` | Authenticated | Returns the current user's public account details and effective `permissions` as permission-code strings, recalculated from the active assigned role. Accepts a cookie session or Bearer token. |
+| `POST` | `/auth/logout` | Authenticated + CSRF (cookie) | Revokes the current session. |
 | `POST` | `/documents` | Authenticated + CSRF | Uploads a document, persists page text/evidence, validates structured invoice candidates, and returns field states with canonical hashes. Optional `channel` query parameter; the response includes `intake_attempt_id`. |
 | `POST` | `/processing-runs/{id}/corrections` | Authenticated + CSRF | Records a reviewer correction as a new versioned processing run. The correction is always applied on the latest run of the document, so successive corrections accumulate. Optional `source` is `human` (default) or `derived_accepted`; optional `expected_run_id` returns `409` when the document changed since it was loaded. |
 | `POST` | `/processing-runs/{id}/corrections/batch` | Authenticated + CSRF | Previews are confirmed by the browser through one request that records multiple field corrections in one linked versioned run. Same latest-run and `expected_run_id` behavior. |
@@ -138,7 +146,7 @@ See [`../../.env.example`](../../.env.example) for the workspace's local-develop
 | `PATCH` | `/admin/users/{id}` | Administrator (`users:manage`) | Updates a user's account, role, or active status. A role must exist and be active before it can be assigned, reactivating an account also requires its role to be active, and assigning a role that grants permissions the actor does not hold returns `403`. |
 | `POST` | `/admin/users/{id}/revoke-sessions` | Administrator + CSRF | Revokes every active session for the target account and records an audit event. |
 | `POST` | `/admin/users/{id}/reset-password` | Administrator + CSRF | Sets a temporary password of at least 12 characters, enables forced change, revokes sessions, and records an audit event. |
-| `POST` | `/auth/change-password` | Authenticated + CSRF | Verifies the current password, sets a new password of at least 12 characters, clears forced-change state, revokes all sessions, and clears the current session cookie; sign in again with the new password. |
+| `POST` | `/auth/change-password` | Authenticated + CSRF (cookie) | Verifies the current password, sets a new password of at least 12 characters, clears forced-change state, revokes all cookie and device sessions, and clears the current session cookie; sign in again with the new password. |
 | `GET` | `/intake-attempts` | Authenticated | Lists upload attempts. Submitters see only their own; reviewers and administrators see all. Optional `status` filter and `limit`. |
 | `GET` | `/intake-attempts/{id}` | Authenticated | Returns one upload attempt, including the failed stage, error code, safe display message, and retryability. |
 | `GET` | `/processing-runs/{id}/issues` | Reviewer or administrator | Lists the problems detected for a processing run. |
@@ -152,14 +160,22 @@ See [`../../.env.example`](../../.env.example) for the workspace's local-develop
 
 All state-changing authenticated operations derive the actor from the validated server-side session. The client cannot choose the audit actor.
 
-A ready-to-run Postman collection is included in `postman/`. It stores session/CSRF values in collection variables and covers the auth, upload, correction, verification, and backoffice read flows.
+Mutating endpoints marked `+ CSRF` require `X-CSRF-Token` only for cookie-authenticated requests. Requests authenticated with `Authorization: Bearer <access_token>` are exempt and must not use the cookie/CSRF flow. When an `Authorization` header is present, the API resolves the actor from that header instead of the session cookie.
+
+A ready-to-run Postman collection is included in `postman/idpp.postman_collection.json`. It stores cookie-session/CSRF values and device Bearer tokens in collection variables and covers the cookie and device auth flows, upload, correction, verification, and backoffice read flows.
 
 ## Authentication and authorization
 
 - Passwords are hashed with Argon2id; raw passwords are not stored.
-- Session tokens are random, stored in the database as hashes, expire according to `IDPP_SESSION_TTL_SECONDS`, and can be revoked.
+- Cookie session tokens are random, stored in the database as hashes, expire according to `IDPP_SESSION_TTL_SECONDS`, and can be revoked.
+- Device sessions use opaque random Bearer tokens (no JWT), stored only as SHA-256 hashes. Access tokens expire after `IDPP_DEVICE_ACCESS_TOKEN_TTL_SECONDS` (default 15 minutes) and refresh tokens after `IDPP_DEVICE_REFRESH_TOKEN_TTL_SECONDS` (default 30 days). Device tokens and secrets are never written to logs, audit details, or error payloads.
+- Device refresh rotation is single-use: each refresh issues a new access/refresh pair, marks the previous refresh token rotated, and invalidates the previous access token. Presenting an already-rotated refresh token returns `401`, revokes the whole session family (including its current access and refresh tokens), and records a `device_refresh_reuse_detected` audit event.
+- Device login success, refresh, refresh-reuse detection, and logout record `device_login`, `device_refresh`, `device_refresh_reuse_detected`, and `device_logout` audit events for the user.
+- Device login throttles repeated failures per normalized username: after `IDPP_DEVICE_LOGIN_MAX_ATTEMPTS` failed logins within `IDPP_DEVICE_LOGIN_WINDOW_SECONDS`, attempts return `429` with `Retry-After` until the window expires. A successful login clears the failure count.
+- Device logout, password change, admin session revocation, password reset, and account disabling revoke device session families and their refresh tokens in addition to cookie sessions.
+- Device sessions with `must_change_password=true` can only call `/auth/me`, `/auth/change-password`, `/auth/device/logout`, and `/auth/device/refresh` until the temporary password is changed; after a successful password change all sessions are revoked and the user must sign in again.
 - Session cookies are `Secure` and `HttpOnly`; the session cookie's `SameSite` policy is configurable.
-- Mutating authenticated requests require a valid `X-CSRF-Token`.
+- Mutating authenticated requests require a valid `X-CSRF-Token` only for cookie sessions; Bearer requests are exempt.
 - Accounts carry one built-in or custom active role: built-ins are `submitter`, `reviewer`, and `admin`.
 - Submitters upload documents and can read only their own intake attempts.
 - Reviewers and administrators read processing issues and review cases.
@@ -221,7 +237,9 @@ This is a bounded local result over one native-text PDF and two OCR inputs. It d
 
 The current schema covers:
 
-- `users` and `auth_sessions`
+- `users` and `auth_sessions` (cookie and device sessions)
+- `device_refresh_tokens` — each token references its device session, which acts as the rotation family; rows track expiry, `rotated_at`, and `revoked_at`.
+- `device_login_attempts` — per-username failed login count and window start for device login throttling.
 - `audit_events`
 - `documents`
 - `processing_runs`

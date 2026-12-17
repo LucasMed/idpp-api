@@ -24,3 +24,12 @@ class LoginResult:
     user: AuthenticatedUserView
     session_token: str = field(repr=False)
     expires_at: datetime
+
+
+@dataclass(frozen=True)
+class DeviceTokenResult:
+    user: AuthenticatedUserView
+    access_token: str = field(repr=False)
+    access_expires_at: datetime
+    refresh_token: str = field(repr=False)
+    refresh_expires_at: datetime
