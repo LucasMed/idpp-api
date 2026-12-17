@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b --pretty false",
     "lint": "oxlint",
+    "check:boundaries": "node scripts/check-boundaries.mjs",
     "test": "vitest run",
     "preview": "vite preview"
   },
