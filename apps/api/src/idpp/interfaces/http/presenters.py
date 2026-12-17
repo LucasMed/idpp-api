@@ -7,7 +7,10 @@ from uuid import UUID
 from fastapi import Request, Response
 
 from idpp.application.actors import AuthenticatedActor
-from idpp.application.use_cases.auth.results import AuthenticatedUserView
+from idpp.application.use_cases.auth.results import (
+    AuthenticatedUserView,
+    DeviceTokenResult,
+)
 from idpp.config import Settings
 from idpp.domain.accounts import Account
 from idpp.domain.enums import role_code
@@ -144,6 +147,17 @@ def _authenticated_user(view: AuthenticatedUserView) -> dict[str, object]:
         "is_active": view.is_active,
         "must_change_password": view.must_change_password,
         "permissions": sorted(view.permissions),
+    }
+
+
+def _device_token_payload(result: DeviceTokenResult) -> dict[str, object]:
+    return {
+        "token_type": "Bearer",
+        "user": _authenticated_user(result.user),
+        "access_token": result.access_token,
+        "access_expires_at": result.access_expires_at.isoformat(),
+        "refresh_token": result.refresh_token,
+        "refresh_expires_at": result.refresh_expires_at.isoformat(),
     }
 
 

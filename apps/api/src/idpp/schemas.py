@@ -19,6 +19,10 @@ class LoginInput(StrictInput):
     password: str = Field(min_length=1, max_length=1024)
 
 
+class RefreshTokenInput(StrictInput):
+    refresh_token: str = Field(min_length=1, max_length=512)
+
+
 class UserCreateInput(StrictInput):
     username: str = Field(min_length=1, max_length=120)
     password: str = Field(min_length=1, max_length=1024)

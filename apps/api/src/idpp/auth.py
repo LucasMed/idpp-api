@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from idpp.application.actors import AuthenticatedActor
 from idpp.application.use_cases.auth import (
+    AuthenticateDeviceSession,
     AuthenticateSession,
     PasswordChangeRequired,
     Unauthenticated,
@@ -16,6 +17,7 @@ from idpp.config import Settings
 from idpp.db import DbSession
 from idpp.domain.enums import UserRole
 from idpp.infrastructure.persistence.auth import (
+    SqlAlchemyDeviceSessionRepository,
     SqlAlchemyPermissionRepository,
     SqlAlchemySessionRepository,
     SqlAlchemyUserRepository,
@@ -29,18 +31,36 @@ from idpp.security import (
 )
 
 
+def _extract_bearer_token(authorization: str) -> str | None:
+    scheme, separator, credentials = authorization.partition(" ")
+    if not separator or scheme.casefold() != "bearer":
+        return None
+    token = credentials.strip()
+    return token or None
+
+
 def get_current_actor(
     request: Request,
     db: DbSession,
 ) -> AuthenticatedActor:
     settings: Settings = request.app.state.settings
-    raw_token = request.cookies.get(settings.session_cookie_name)
-    use_case = AuthenticateSession(
-        sessions=SqlAlchemySessionRepository(db),
-        users=SqlAlchemyUserRepository(db),
-        tokens=SecretsTokenService(),
-        clock=SystemClock(),
-    )
+    authorization = request.headers.get("Authorization")
+    if authorization is not None:
+        use_case: AuthenticateSession | AuthenticateDeviceSession = AuthenticateDeviceSession(
+            sessions=SqlAlchemyDeviceSessionRepository(db),
+            users=SqlAlchemyUserRepository(db),
+            tokens=SecretsTokenService(),
+            clock=SystemClock(),
+        )
+        raw_token = _extract_bearer_token(authorization)
+    else:
+        use_case = AuthenticateSession(
+            sessions=SqlAlchemySessionRepository(db),
+            users=SqlAlchemyUserRepository(db),
+            tokens=SecretsTokenService(),
+            clock=SystemClock(),
+        )
+        raw_token = request.cookies.get(settings.session_cookie_name)
     try:
         return use_case.execute(raw_token=raw_token, request_path=request.url.path)
     except Unauthenticated as error:
@@ -79,6 +99,8 @@ def require_csrf(
     actor: CurrentActor,
     x_csrf_token: Annotated[str | None, Header(alias="X-CSRF-Token")] = None,
 ) -> None:
+    if actor.auth_method == "bearer":
+        return
     settings: Settings = request.app.state.settings
     expected = csrf_token_for_session(actor.session_token, settings.csrf_secret.get_secret_value())
     if not csrf_token_matches(expected, x_csrf_token):
